@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="2">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#091425">
+  <meta name="color-scheme" content="dark light">
+  <meta name="description" content="纯净ip配置器为 Windows 应用分别选择 Clash 策略组、固定节点和本地 VPN。支持子进程检查、规则预览和历史恢复。">
+  <meta property="og:title" content="纯净ip配置器 · PureIP CX">
+  <meta property="og:description" content="让 Chrome 跟随 Clash，给 Cursor 和 Antigravity 各选一条固定线路。">
+  <meta property="og:image" content="https://galaxyxora-cloud.github.io/PureIP-CX/午夜蓝.png">
+  <title>纯净ip配置器 · PureIP CX for Windows</title>
+  <link rel="icon" href="cx-2.png" type="image/png">
+  <link rel="stylesheet" href="site.css">
+  <script defer src="site.js"></script>
+</head>
+<body>
+  <svg aria-hidden="true" class="defs" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="download" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></symbol>
+    <symbol id="up" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></symbol>
+    <symbol id="network" viewBox="0 0 24 24"><rect x="3" y="3" width="6" height="5" rx="1.5"/><rect x="15" y="16" width="6" height="5" rx="1.5"/><path d="M6 8v6q0 4.5 4 4.5h5M9 5.5h5q4 0 4 5V16"/></symbol>
+    <symbol id="switch" viewBox="0 0 24 24"><path d="M3 7h17l-4-4M21 17H4l4 4"/></symbol>
+    <symbol id="lock" viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="11" rx="3"/><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 4v3"/></symbol>
+    <symbol id="direct" viewBox="0 0 24 24"><path d="M4 4v7q0 4 4 4h12m-5-5 5 5-5 5"/></symbol>
+  </svg>
+  <header class="wrap">
+    <a href="#top" class="brand"><img id="brand" width="38" height="38" src="cx-2.png" alt="CX">纯净ip配置器</a>
+    <nav aria-label="主导航">
+      <a href="#demo">分流演示</a>
+      <a href="#guide">使用指南</a>
+      <a class="repo" href="https://github.com/galaxyxora-cloud/PureIP-CX">GitHub <svg aria-hidden="true"><use href="#up"/></svg></a>
+    </nav>
+  </header>
+  <main id="top">
+    <section class="hero wrap">
+      <div class="intro">
+        <a class="version" href="https://github.com/galaxyxora-cloud/PureIP-CX/releases/tag/v2.1.0"><i></i> PUREIP CX <span>/</span> v2.1.0</a>
+        <h1>每个应用，<br><em>各走各的线路。</em></h1>
+        <p>让 Chrome 跟随 Clash，给 Cursor 和 Antigravity 分别固定节点。配置后即可退出，分流交给 Mihomo。</p>
+        <div class="buttons">
+          <a class="cta primary" href="https://github.com/galaxyxora-cloud/PureIP-CX/releases/download/v2.1.0/PureIP-CX-2.1.0-Setup.exe"><svg aria-hidden="true"><use href="#download"/></svg>下载 Windows 安装版</a>
+          <a class="cta secondary" href="https://github.com/galaxyxora-cloud/PureIP-CX/releases/download/v2.1.0/PureIP-CX-2.1.0-Portable.zip">便携版 ZIP</a>
+        </div>
+        <p class="platform">Windows 10 / 11　·　需要 Clash Verge Rev</p>
+        <a class="textlink" href="https://github.com/galaxyxora-cloud/PureIP-CX/releases/tag/v2.1.0">查看版本说明与 SHA-256 校验值 <svg aria-hidden="true"><use href="#up"/></svg></a>
+      </div>
+      <figure>
+        <a id="full" href="午夜蓝.png" aria-label="打开原尺寸界面截图">
+          <img id="preview" src="午夜蓝.png" width="1120" height="785" alt="午夜蓝主题的应用分流界面，显示示例线路">
+        </a>
+        <figcaption aria-label="预览配色">
+          <button data-skin="2" aria-pressed="true"><img src="cx-2.png" alt="">午夜蓝</button>
+          <button data-skin="1" aria-pressed="false"><img src="cx-1.png" alt="">冰川白</button>
+          <button data-skin="0" aria-pressed="false"><img src="cx-0.png" alt="">玉石青</button>
+          <button data-skin="3" aria-pressed="false"><img src="cx-3.png" alt="">曜石黑</button>
+        </figcaption>
+      </figure>
+    </section>
+    <section class="wrap block" id="demo">
+      <div class="label"><svg aria-hidden="true"><use href="#network"/></svg>分流演示</div>
+      <h2>切换节点，谁会跟着变？</h2>
+      <div class="demo">
+        <div class="control">
+          <h3>选择模拟的 Clash 节点</h3>
+          <div class="selector" role="group" aria-label="演示策略组">
+            <button data-node="东京 01" aria-pressed="true">东京</button>
+            <button data-node="伦敦 03" aria-pressed="false">伦敦</button>
+            <button data-node="法兰克福 06" aria-pressed="false">法兰克福</button>
+          </div>
+          <p>切换后，只有跟随策略组的应用使用新节点。固定节点的应用和关联助手继续走各自的线路。</p>
+          <small>网页仅展示示例，不读取或更改本机网络。</small>
+        </div>
+        <div class="routes" aria-live="polite" aria-atomic="true">
+          <div><b>Chrome</b><span><svg aria-hidden="true"><use href="#switch"/></svg>跟随 Clash</span><strong id="current">东京 01</strong></div>
+          <div><b>Cursor</b><span><svg aria-hidden="true"><use href="#lock"/></svg>固定节点</span><strong>新加坡 02</strong></div>
+          <div><b>Antigravity<small>含语言服务</small></b><span><svg aria-hidden="true"><use href="#lock"/></svg>固定节点</span><strong>Santa Clara 04</strong></div>
+          <div><b>记事本</b><span><svg aria-hidden="true"><use href="#direct"/></svg>直连</span><strong>系统路由</strong></div>
+        </div>
+      </div>
+    </section>
+    <section class="wrap block" id="guide">
+      <div class="label">使用指南</div>
+      <h2>从选应用到核对出口</h2>
+      <p>先打开 Clash Verge Rev，选择订阅并启用规则模式。需要接管不使用系统代理的流量时，请检查 TUN。</p>
+      <ol>
+        <li><span>01</span><h3>给应用选线路</h3><p>搜索程序，点「固定节点」就能单独指定出口。也可以选策略组或接入已启动的本地 VPN。</p><a class="textlink" href="固定节点.png">查看节点选择 <svg aria-hidden="true"><use href="#up"/></svg></a></li>
+        <li><span>02</span><h3>确认子进程范围</h3><p>在应用详情选择「检查子进程」。专属目录覆盖其下的 EXE，目录外的助手可以按完整路径关联。</p><a class="textlink" href="https://github.com/galaxyxora-cloud/PureIP-CX#processes">查看匹配规则 <svg aria-hidden="true"><use href="#up"/></svg></a></li>
+        <li><span>03</span><h3>用新连接验证</h3><p>预览增量，点击「应用规则」。让程序发起新请求，在「连接检查」核对它实际经过的策略和节点。</p><a class="textlink" href="https://github.com/galaxyxora-cloud/PureIP-CX#verify">查看验证方法 <svg aria-hidden="true"><use href="#up"/></svg></a></li>
+      </ol>
+      <div class="faq">
+        <details><summary>固定节点就能固定 IP 吗？</summary><p>固定的是订阅内的节点名称。服务商可能轮换公网出口，网站对地区的判断也可能不同。「检测 IP」通过所选独立线路访问 Cloudflare，提供当次公网 IP 和地区样本。</p></details>
+        <details><summary>配置器需要一直运行吗？</summary><p>不需要。保持 Clash 运行即可。配置器不会安装常驻服务，进程树只在打开检查窗口或主动刷新时读取。已有连接可能保持先前的线路。</p></details>
+        <details><summary>装在哪里，怎样恢复？</summary><p>安装器优先建议非系统 D 盘，也能选择其他目录。应用前会保存历史方案。若要卸载，请先到「历史备份」撤除托管规则并应用，然后关闭软件。</p></details>
+        <details><summary>兼容哪些环境？</summary><p>已在 Windows 10 22H2 x64、.NET Framework 4.8、Clash Verge Rev 2.6.0 和 Mihomo v1.19.35 上验证。Windows 11 尚未实机验证。安装包未做代码签名，下载后请核对发布页的 SHA-256。</p></details>
+      </div>
+    </section>
+  </main>
+  <footer class="wrap">
+    <span>CHENGXU　/　PureIP CX</span>
+    <nav aria-label="项目资源">
+      <a href="https://github.com/galaxyxora-cloud/PureIP-CX#readme">项目说明</a>
+      <a href="https://github.com/galaxyxora-cloud/PureIP-CX/releases">所有版本</a>
+      <a href="https://github.com/galaxyxora-cloud/PureIP-CX/issues">反馈问题</a>
+    </nav>
+  </footer>
+</body>
+</html>

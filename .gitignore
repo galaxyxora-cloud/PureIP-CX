@@ -1,0 +1,27 @@
+# User preferences, local networking state, test data and build output
+/CX-Data/
+/build/
+/dist/
+/output/
+.vs/
+*.user
+*.suo
+*.log
+*.pdb
+*.tmp
+*.bak
+*.pending
+*.exe
+*.zip
+*.lnk
+*.db
+*.key
+*.pfx
+*.pem
+*.yaml
+*.yml
+.env
+.env.*
+node_modules/
+Thumbs.db
+Desktop.ini
