@@ -5,6 +5,6 @@ using System.Reflection;
 [assembly: AssemblyInformationalVersion(PureIP.ProductVersion.Value)]
 namespace PureIP {
  internal static class ProductVersion {
-  public const string Value="2.1.0";
+  public const string Value="2.2.0";
  }
 }

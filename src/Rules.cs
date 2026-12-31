@@ -10,10 +10,24 @@ namespace PureIP {
  public class Layer {
   public List<string> Rules=new List<string>();
   public List<Map> Proxies=new List<Map>();
+  public List<Map> Listeners=new List<Map>();
+  public string EmptyListeners;
   public List<string> Fixed=new List<string>();
   public Dictionary<string,string> Dns=new Dictionary<string,string>();
+  public Layer ForApp(ProgramRule a){
+   var subset=new Layer();
+   var main="PROCESS-PATH-REGEX,"+a.Match();
+   var helper=a.Helpers.Count>0?"PROCESS-PATH-REGEX,"+a.HelperMatch():null;
+   var cli="IN-NAME,"+a.Inbound();
+   subset.Rules=Rules.Where(r=>r.Contains(main)||helper!=null&&r.Contains(helper)||
+    a.TerminalPort!=0&&(r.StartsWith(cli+",",StringComparison.Ordinal)||r.Contains("("+cli+")"))).ToList();
+   subset.Listeners=Listeners.Where(m=>m.S("name")==a.Inbound()).ToList();
+   subset.Proxies=Proxies.Where(m=>subset.Rules.Any(r=>r.EndsWith(","+m.S("name"),StringComparison.Ordinal))).ToList();
+   return subset;
+  }
   public string Preview(){
    var s=new StringBuilder("# 纯净ip配置器 · 仅显示本软件生成的增量\n");
+   if(Listeners.Count>0){s.AppendLine("listeners:");foreach(var m in Listeners)s.AppendLine("  - "+Util.J(m));}
    if(Proxies.Count>0){s.AppendLine("proxies:");foreach(var p in Proxies)s.AppendLine("  - "+Util.J(p));}
    if(Dns.Count>0){
     s.AppendLine("dns:\n  nameserver-policy:");foreach(var p in Dns)s.AppendLine("    "+Util.J(p.Key)+": "+Util.J(p.Value));
@@ -58,8 +72,18 @@ namespace PureIP {
    var folders=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
    var ids=new HashSet<string>();
    foreach(var a in apps){
-    Util.Require(Regex.IsMatch(a.Id,@"^[a-zA-Z0-9_]{1,40}$")&&ids.Add(a.Id)&&new[]{"full","smart","direct"}.Contains(a.Mode),"无效或重复的应用规则。");
+    Util.Require(Regex.IsMatch(a.Id,@"^[a-zA-Z0-9_]{1,40}$")&&ids.Add(a.Id)&&new[]{"full","smart","direct","rules"}.Contains(a.Mode),"无效或重复的应用规则。");
     Util.Require(a.Helpers!=null&&a.Helpers.Count<=32,"每个应用最多关联 32 个辅助程序。");
+    Util.Require(a.Sites!=null&&a.Sites.Count<=64,"每个应用最多设置 64 条专属域名规则。");
+    if(a.Mode=="rules"){
+     Util.Require(a.Sites.Count>0,"请至少添加一条应用专属域名规则。");
+     Util.Require(!String.IsNullOrWhiteSpace(a.Fallback)&&a.Fallback!="dns","请为未匹配的请求指定线路。");
+    }
+    var sites=new HashSet<string>();
+    foreach(var site in a.Sites){
+     Util.Require(site!=null&&Util.Domain(site.Host)==site.Host&&sites.Add(site.Match()),"应用专属域名无效或重复。");
+     Util.Require(!String.IsNullOrWhiteSpace(site.Target)&&site.Target!="dns","请为专属域名选择有效的出站线路。");
+    }
     a.Match();
     Util.Require(!Catalog.Blocked(a.Path),"不能把代理内核、配置器或关键系统进程加入分流。");
     Util.Require(paths.Add(a.Path),"同一路径不能同时作为应用或其他应用的辅助程序。");
@@ -75,9 +99,14 @@ namespace PureIP {
   }
   public static Layer Build(Plan p,Engine e,bool strict){
    var l=new Layer();
-   Util.Require((p.Version==1||p.Version==2)&&new[]{"keep","list","all"}.Contains(p.Scope),"不支持的方案版本或分流范围。");
+   Util.Require(p.Version>=1&&p.Version<=Plan.CurrentVersion&&new[]{"keep","list","all"}.Contains(p.Scope),"不支持的方案版本或分流范围。");
    Util.Require(p.Programs.Count<=250&&p.Domains.Count<=300&&p.Locals.Count<=64,"规则数量超过轻量版的单次应用上限。");
    ValidateApps(p.Programs,strict);
+   var ports=new HashSet<int>(e.Ports.Concat(p.Locals.Where(v=>v.Kind!="direct").Select(v=>v.Port))){e.Port,e.HttpPort};
+   foreach(var a in p.Programs.Where(a=>a.TerminalPort!=0)){
+    Util.Require(a.TerminalPort>=1024&&a.TerminalPort<=65535&&ports.Add(a.TerminalPort),"专属终端端口无效或与其他线路冲突，请重新分配。");
+    l.Listeners.Add(a.Listener());
+   }
    var tcp=new HashSet<string>();
    var used=new HashSet<string>();
    var bypass=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -119,19 +148,27 @@ namespace PureIP {
     if(!String.IsNullOrWhiteSpace(d.Dns))l.Dns.Add(d.DnsKey(),DnsValue(d.Dns));
     else Util.Require(d.Target!="dns","仅设置 DNS 时需选择解析器。");
    }
-   // Exact program and helper paths precede the most specific install folder.
-   Action<ProgramRule,string> emit=(a,pattern)=>{
-    string exe="PROCESS-PATH-REGEX,"+pattern;
+   // Named terminal inbounds take precedence over the command's own EXE.
+   // Both paths use the same exceptions, site order and fallback.
+   Action<ProgramRule,string> emit=(a,exe)=>{
     if(a.Mode=="direct"){l.Rules.Add(exe+",DIRECT");return;}
     if(p.Scope=="keep")l.Rules.Add(And(exe,Lan)+",DIRECT");
+    if(a.Mode=="rules"){
+     foreach(var site in a.Sites.OrderByDescending(s=>s.Host.Length).ThenBy(s=>s.Suffix))
+      Route(l,And(exe,site.Match()),Target(site.Target,p,e),tcp);
+     Route(l,exe,Target(a.Fallback,p,e),tcp);
+     return;
+    }
     if(a.Mode=="smart")l.Rules.Add(And(exe,Cn)+",DIRECT");
     Route(l,exe,Target(a.Target,p,e),tcp);
    };
+   foreach(var a in p.Programs.Where(x=>x.TerminalPort!=0))emit(a,"IN-NAME,"+a.Inbound());
+   // Exact program and helper paths precede the most specific install folder.
    foreach(var a in p.Programs){
-    if(!a.Children&&a.Path!="")emit(a,a.Match());
-    if(a.Helpers.Count>0)emit(a,a.HelperMatch());
+    if(!a.Children&&a.Path!="")emit(a,"PROCESS-PATH-REGEX,"+a.Match());
+    if(a.Helpers.Count>0)emit(a,"PROCESS-PATH-REGEX,"+a.HelperMatch());
    }
-   foreach(var a in p.Programs.Where(x=>x.Children||x.Path=="").OrderByDescending(ProgramIndex.FolderLength))emit(a,a.Match());
+   foreach(var a in p.Programs.Where(x=>x.Children||x.Path=="").OrderByDescending(ProgramIndex.FolderLength))emit(a,"PROCESS-PATH-REGEX,"+a.Match());
    if(p.Scope=="list")l.Rules.Add("MATCH,DIRECT");
    if(p.Scope=="all"){l.Rules.Add(Cn+",DIRECT");Route(l,"MATCH",Target(p.Default,p,e),tcp);}
    // Pin by concrete proxy name. A renamed group must never substitute for a pin.
@@ -165,6 +202,16 @@ namespace PureIP {
   var added = layer.Proxies.filter(function(p){return known.indexOf(p.name) < 0;});
   added.forEach(function(p){known.push(p.name);});
   if(added.length) cfg.proxies = added.concat(proxies);
+  var ports = layer.Listeners || [];
+  if (ports.length) {
+    var existing = cfg.listeners || [];
+    ports.forEach(function (item) {
+      if (existing.some(function (x) {return x.name === item.name || +x.port === item.port;}) ||
+          ['port','mixed-port','socks-port','tproxy-port','redir-port'].some(function (k) {return +cfg[k] === item.port;}))
+        throw new Error('PureIP CX: terminal port or listener name conflict');
+    });
+    cfg.listeners = ports.concat(existing);
+  }
   var rules = layer.Rules.map(function(line) {
     var i = line.lastIndexOf(',');
     var dest = line.slice(i+1);
@@ -202,8 +249,8 @@ namespace PureIP {
    Util.Require(header.Length==3&&Int32.TryParse(header[1],out len)&&len>=0&&body.StartsWith(Open,StringComparison.Ordinal)&&body.Length>=Open.Length+len&&Util.Hash(header[2]+body)==header[0],stop);
    original=body.Substring(Open.Length,len);
    var result=Util.Read<Package>(Util.U8.GetString(Convert.FromBase64String(header[2])));
-   Util.Require(result!=null&&result.Layer!=null&&result.Plan!=null&&(result.Plan.Version==1||result.Plan.Version==2),"请使用创建此方案的版本或更高版本。");
-   result.Plan.Version=2;
+   Util.Require(result!=null&&result.Layer!=null&&result.Plan!=null,"无法读取本版本的托管配置。");
+   result.Plan.Upgrade();
    return result;
   }
  }

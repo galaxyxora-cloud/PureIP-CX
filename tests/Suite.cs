@@ -62,8 +62,8 @@ class Suite {
   var oldPlan=Util.Read<Plan>(@"{""Version"":1,""Programs"":[{""Path"":""D:\\app\\old.exe"",""Mode"":""full""}]}");
   Check(oldPlan.Programs[0].Helpers.Count==0,"v2.0 plan upgrade");
   var legacyWrap=ScriptFile.Wrap(script,new Package{Plan=oldPlan,Layer=Compiler.Build(oldPlan,e,false)});
-  Check(ScriptFile.Unwrap(legacyWrap,out old).Plan.Version==2&&old==script,"v1 to v2 script migration");
-  oldPlan.Version=3;
+  Check(ScriptFile.Unwrap(legacyWrap,out old).Plan.Version==Plan.CurrentVersion&&old==script,"v1 script migration");
+  oldPlan.Version=Plan.CurrentVersion+1;
   Reject(()=>Compiler.Build(oldPlan,e,false),"unknown schema cannot overwrite");
   var pin=new Exit{Name="Demo 01",Type="Socks5",Udp=false};
   e.Exits.Add(pin.Name,pin);
@@ -105,7 +105,69 @@ class Suite {
   Check(!ProcessTree.UnderRoot(kid,processes,it=>it==root),"PID reuse");
   root.Start=100;mid.Parent=12;mid.Start=kid.Start;
   Check(!ProcessTree.UnderRoot(kid,processes,it=>it==root),"cycle protection");
+  TerminalRules(e,pin,script);
   Console.WriteLine("PASS "+count+" unit assertions");
+ }
+ static void TerminalRules(Engine e,Exit pin,string script){
+  var a=new ProgramRule{Id="example",Name="EXE",Path=@"D:\Demo\App.exe",Mode="rules",TerminalPort=16789};
+  a.Sites.Add(new AppSite{Host="example.com",Target=pin.Key()});
+  a.Sites.Add(new AppSite{Host="api.example.com",Target="reject",Suffix=false});
+  var p=new Plan();p.Programs.Add(a);
+  var layer=Compiler.Build(p,e,false);
+  Check(layer.Listeners.Count==1&&layer.Listeners[0].S("listen")=="127.0.0.1"&&layer.Preview().Contains("listeners:"),"loopback listener preview");
+  Check(layer.Rules[1]=="AND,((IN-NAME,PureIP-CLI-example),(DOMAIN,api.example.com)),REJECT","named terminal first, longest domain first");
+  Check(layer.Rules[2].Contains("NETWORK,UDP")&&layer.Rules[3].EndsWith(",Demo 01"),"site uses UDP protection");
+  Check(layer.Rules.Last().StartsWith("PROCESS-PATH-REGEX,")&&layer.Rules.Last().EndsWith(",DIRECT"),"unmatched sites direct");
+  Check(layer.Rules.Any(r=>r.StartsWith("AND,((PROCESS-PATH-REGEX,")&&r.Contains("DOMAIN-SUFFIX,example.com")&&r.EndsWith(",Demo 01")),"EXE AND site");
+  Check(layer.Fixed.Single()==pin.Name&&p.Uses(pin.Key()),"site pin guarded");
+  var scoped=Util.Clone(p);scoped.Programs[0].Fallback=pin.Key();
+  scoped.Programs.Add(new ProgramRule{Id="example2",Name="Other",Path=@"D:\Demo\Other.exe",TerminalPort=16790,Mode="direct"});
+  scoped.Domains.Add(new DomainRule{Host="unrelated.invalid",Target="direct"});
+  var subset=Compiler.Build(scoped,e,false).ForApp(scoped.Programs[0]);
+  Check(subset.Rules.Last().EndsWith(",Demo 01")&&subset.Rules.Contains("IN-NAME,PureIP-CLI-example,Demo 01"),"app and terminal fallback route");
+  Check(subset.Listeners.Count==1&&!subset.Preview().Contains("example2")&&!subset.Preview().Contains("unrelated.invalid"),"app YAML selection omits other app, terminal and global rule");
+  var noTerm=Util.Clone(p);noTerm.Programs[0].TerminalPort=0;
+  Check(Compiler.Build(noTerm,e,false).Listeners.Count==0,"no default listener");
+  foreach(int port in new[]{-1,80,65536,e.Port}){
+   var collision=Util.Clone(p);collision.Programs[0].TerminalPort=port;
+   Reject(()=>Compiler.Build(collision,e,false),"port "+port);
+  }
+  p.Locals.Add(new LocalRoute{Port=a.TerminalPort,Name="local"});
+  Reject(()=>Compiler.Build(p,e,false),"no terminal loop into local VPN");p.Locals.Clear();
+  p.Programs.Add(new ProgramRule{TerminalPort=a.TerminalPort,Path=@"D:\Demo\Other.exe"});
+  Reject(()=>Compiler.Build(p,e,false),"no shared terminal ports");p.Programs.RemoveAt(1);
+  var duplicate=Util.Clone(a.Sites[0]);a.Sites.Add(duplicate);
+  Reject(()=>Compiler.Build(p,e,false),"duplicate app domain");a.Sites.Remove(duplicate);
+  var bad=Util.Clone(p);bad.Programs[0].Sites.Clear();
+  Reject(()=>Compiler.Build(bad,e,false),"empty site mode");
+  string original;
+  var legacy=Util.Read<Plan>(@"{""Version"":2,""Programs"":[{""Path"":""D:\\demo\\old.exe""}]}");
+  var old=ScriptFile.Unwrap(ScriptFile.Wrap(script,new Package{Plan=legacy,Layer=Compiler.Build(legacy,e,false)}),out original);
+  Check(old.Plan.Version==3&&old.Plan.Programs.Single().Sites.Count==0&&old.Plan.Programs.Single().TerminalPort==0,"v2 compatible");
+  foreach(string header in new[]{"","listeners: []\n","listeners:\n","listeners:  \n  # reserved\n\n",
+   "listeners:\n  - name: user\n    type: http\n    port: 13333\n","listeners:\n  # keep\n  - name: user\n    type: http\n    port: 13333\n"}){
+   var yaml=("mode: rule\n"+header+"rules:\n- MATCH,DIRECT\n").Replace("\n","\r\n");
+   var one=Compiler.Build(p,e,false);
+   var next=new Overlay(yaml).Apply(new Layer(),one);
+   if(header.Contains("  - name: user"))Check(next.Contains("listeners:\r\n  - {"),"match existing list indentation");
+   var two=Compiler.Build(p,e,false);
+   var again=new Overlay(next).Apply(one,two);
+   Check(next==again,"terminal overlay idempotent");
+   Check(new Overlay(again).Apply(two,new Layer())==yaml,"terminal restore exact");
+   Reject(()=>new Overlay(next.Replace("127.0.0.1","0.0.0.0")).Apply(one,new Layer()),"foreign listener change");
+   var block=next.Replace(Util.J(a.Listener()),"name: "+a.Inbound()+"\r\n  type: http\r\n  listen: 127.0.0.1\r\n  port: 16789");
+   if(header=="")Check(new Overlay(block).Apply(one,new Layer())==yaml,"Verge block serialization");
+  }
+  Reject(()=>new Overlay("listeners:\n- name: user\n  port: 16789\nrules:\n- MATCH,DIRECT\n").Apply(new Layer(),layer),"existing port conflict");
+  Reject(()=>new Overlay("listeners: [custom]\nrules:\n- MATCH,DIRECT\n").Apply(new Layer(),layer),"unknown shape");
+  Reject(()=>new Overlay("listeners:\n  name: user\nrules:\n- MATCH,DIRECT\n").Apply(new Layer(),layer),"listener mapping is not a list");
+  var previous=Environment.GetEnvironmentVariable("HTTP_PROXY");
+  var start=Terminal.Prepare(16789,false);
+  Check(!start.UseShellExecute&&start.EnvironmentVariables["HTTP_PROXY"]=="http://127.0.0.1:16789"&&start.EnvironmentVariables["HTTPS_PROXY"]==start.EnvironmentVariables["ALL_PROXY"],"child scope");
+  Check(start.EnvironmentVariables["NO_PROXY"].Contains("localhost")&&start.EnvironmentVariables["NODE_USE_ENV_PROXY"]=="1"&&Environment.GetEnvironmentVariable("HTTP_PROXY")==previous,"keep host proxy");
+  Check(Terminal.Commands(16789,false).Contains("$env:HTTPS_PROXY=")&&Terminal.Commands(16789,true).StartsWith("set \"HTTP_PROXY="),"shell syntax");
+  Check(Terminal.Shared(new Engine{HttpPort=8765})==8765,"HTTP fallback");
+  Reject(()=>Terminal.Commands(0,true),"no invalid command");
  }
  static void Integration(string[] args){
   string root=Path.GetFullPath(args[0]);
@@ -119,6 +181,45 @@ class Suite {
   p.Domains.Add(new DomainRule{Host="test.invalid",Target="node:策略 B",Dns="1.1.1.1"});
   switch(args[1]){
    case "first":break;
+   case "terminal":
+    a.Id="dedicated";a.Target="fixed:beta";a.TerminalPort=Terminal.Allocate(p,e);
+    b.Target="fixed:alpha";break;
+   case "terminal-fallback":
+   case "terminal-sites":
+    a.Id="dedicated";a.TerminalPort=s.Existing.Plan.Programs.First().TerminalPort;
+    a.Mode="rules";
+    a.Sites.Add(new AppSite{Host="app.invalid",Target="fixed:alpha"});
+    a.Sites.Add(new AppSite{Host="one.app.invalid",Suffix=false,Target="fixed:beta"});
+    if(args[1]=="terminal-fallback")a.Fallback="fixed:beta";
+    b.Target="fixed:beta";break;
+   case "command":{
+    int shared=Terminal.CheckedPort(s,""),port=Terminal.CheckedPort(s,"dedicated");
+    Check(shared==e.Port&&port!=shared&&port==Terminal.CheckedPort(s,"App"),"match by ID and name");
+    Reject(()=>Terminal.CheckedPort(s,"unknown"),"missing app cannot silently use global");
+    var start=Terminal.Prepare(port,false,new[]{b.Path,"env","one.app.invalid:443","beta","a b","c\"d","","e\\","& %PATH% | < >"});
+    start.CreateNoWindow=true;
+    using(var cmd=System.Diagnostics.Process.Start(start)){Check(cmd.WaitForExit(12000)&&cmd.ExitCode==0,"scoped child command");}
+    var common=Terminal.Prepare(shared,false,new[]{b.Path,"env","sub.app.invalid:443","beta"});
+    common.CreateNoWindow=true;
+    using(var cmd=System.Diagnostics.Process.Start(common)){Check(cmd.WaitForExit(12000)&&cmd.ExitCode==0,"shared command uses EXE rule");}
+    Check(Terminal.Execute(new[]{"--run","--app","dedicated","--",b.Path,"env","sub.app.invalid:443","alpha"})==0,"--run routes selected app");
+    Check(Terminal.Execute(new[]{"--run","--",b.Path})==10,"--run returns child exit status");
+    var sys=Environment.Is64BitOperatingSystem&&!Environment.Is64BitProcess?"Sysnative":"System32";
+    var curl=Terminal.Prepare(port,false,new[]{Util.Sys(sys+@"\curl.exe"),"--disable","--silent","--show-error","--proxytunnel","--max-time","5","http://one.app.invalid/"});
+    curl.RedirectStandardOutput=true;curl.CreateNoWindow=true;
+    using(var c=System.Diagnostics.Process.Start(curl)){
+     string response=c.StandardOutput.ReadToEnd();
+     Check(c.WaitForExit(8000)&&c.ExitCode==0&&response=="beta","real curl follows app domain");
+    }
+    Console.WriteLine("PASS --run exit code and real Windows curl.exe through a scoped HTTP proxy");
+    Console.WriteLine("PASS checked PID, names, scoped environment and argument escaping");return;
+   }
+   case "conflict":{
+    a.TerminalPort=Int32.Parse(args[3]);
+    var raw=Profile.Text(s.Profile.Config);
+    Reject(()=>s.Save(p),"port occupied");Check(raw==Profile.Text(s.Profile.Config),"port conflict leaves config intact");
+    Console.WriteLine("PASS port conflict rejected before write");return;
+   }
    case "fixed":
     a.Target="fixed:beta";
     a.Helpers.Add(Path.Combine(root,@"Tools\worker.exe"));

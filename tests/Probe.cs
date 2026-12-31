@@ -10,7 +10,11 @@ class Probe {
    Console.OutputEncoding=Encoding.UTF8;
    if(args.Length>0)Profile.DirectoryPath=Path.GetFullPath(args[0]);
    var sw=Stopwatch.StartNew();var s=Session.Open();var e=s.Engine;
-   Console.WriteLine("connected {0} {1} tun={2} port={3}, choices={4} default={5}, rules={6} ({7}ms)",e.Version,e.Mode,e.Tun,e.Port,e.Exits.Count,e.Main,e.Rules.Count,sw.ElapsedMilliseconds);
+   Console.WriteLine("connected {0} {1} tun={2} port={3}, choices={4} rules={5} ({6}ms)",e.Version,e.Mode,e.Tun,e.Port,e.Exits.Count,e.Rules.Count,sw.ElapsedMilliseconds);
+   if(Terminal.Shared(e)>0){
+    Util.Require(Terminal.CheckedPort(s,"")==Terminal.Shared(e),"mixed port process ownership");
+    Console.WriteLine("PASS read-only matching controller and HTTP listener PID");
+   }
    var raw=Profile.Text(s.Profile.Config);
    Session.CheckLive(e,raw);
    var p=Plan.Initial();

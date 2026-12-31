@@ -1,4 +1,4 @@
-﻿param([string]$Core='',[switch]$Integration,[switch]$LiveRead,[switch]$ExitIP)
+﻿param([string]$Core='',[switch]$Integration,[switch]$LiveRead,[switch]$ExitIP,[switch]$Quality)
 $ErrorActionPreference='Stop'
 Set-Location -LiteralPath (Split-Path -Parent $PSScriptRoot)
 & .\tools\compile.ps1 tests
@@ -14,6 +14,10 @@ if($ExitIP){
  & .\build\trace.exe live
  if($LASTEXITCODE){throw 'Live exit check failed'}
 }
+if($Quality){
+ & .\build\trace.exe quality
+ if($LASTEXITCODE){throw 'Live quality check failed'}
+}
 if($LiveRead){
  & .\tools\compile.ps1 probe
  & .\build\probe.exe
@@ -25,6 +29,8 @@ if($Integration){
   if($client){$Core=Join-Path (Split-Path -Parent $client.Path) 'verge-mihomo.exe'}
  }
  if(!$Core -or !(Test-Path -LiteralPath $Core)){throw 'Please specify the local path of verge-mihomo.exe with -Core'}
+ & .\build\trace.exe fixture $Core
+ if($LASTEXITCODE){throw 'Local TLS fixture failed'}
  $csc=Join-Path $env:WINDIR 'Microsoft.NET\Framework\v4.0.30319\csc.exe'
  & $csc /nologo /codepage:65001 /out:build\Client.exe tests\Client.cs
  if($LASTEXITCODE){throw 'Fixture client failed'}

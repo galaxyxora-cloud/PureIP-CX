@@ -68,6 +68,48 @@ namespace PureIP {
    foreach(var proxy in after.Proxies)Util.Require(!lines.Skip(start+1).Take(End(start)-start-1).Any(s=>s.Contains(proxy.S("name"))),"本地代理和订阅名称发生冲突。");
    lines.InsertRange(start+1,after.Proxies.Select(m=>mark+Util.J(m)));
   }
+  void Listeners(Layer before,Layer after){
+   if(before.Listeners.Count+after.Listeners.Count==0)return;
+   var keys=Enumerable.Range(0,lines.Count).Where(i=>lines[i].StartsWith("listeners:",StringComparison.Ordinal)).ToList();
+   Util.Require(keys.Count<=1,"存在重复的 listeners 区段，已取消写入。");
+   int start=keys.Count==0?Index("rules"):keys[0];
+   const string empty=@"\Alisteners: *\[ *\] *\z";
+   const string block=@"\Alisteners: *\z";
+   after.EmptyListeners=null;
+   if(keys.Count==0){
+    Util.Require(before.Listeners.Count==0,Conflict);
+    lines.Insert(start,"listeners:");
+   }else if(Regex.IsMatch(lines[start],empty)){
+    Util.Require(before.Listeners.Count==0,Conflict);
+    after.EmptyListeners=lines[start];lines[start]="listeners:";
+   }else{
+    Util.Require(Regex.IsMatch(lines[start],block),"仅支持块状 listeners 或空数组，已保留原配置。");
+    if(before.Listeners.Count>0)after.EmptyListeners=before.EmptyListeners;
+   }
+   // Keep the existing indentation, even when the first item follows comments.
+   var first=lines.Skip(start+1).Take(End(start)-start-1).FirstOrDefault(x=>x.Trim()!=""&&!x.TrimStart().StartsWith("#"));
+   Util.Require(first==null||first.StartsWith("- ")||first.StartsWith("  - "),"仅支持块状 listeners 列表，已保留原配置。");
+   if(keys.Count!=0&&before.Listeners.Count==0&&first==null&&after.EmptyListeners==null)after.EmptyListeners=lines[start];
+   string indent=first!=null&&first.StartsWith("  - ")?"  ":"",mark=indent+"- ";
+   foreach(var expected in before.Listeners){
+    Util.Require(start+1<lines.Count&&lines[start+1].StartsWith(mark),Conflict);
+    int end=start+2;
+    while(end<lines.Count&&lines[end].StartsWith(indent+"  ")&&!lines[end].StartsWith(mark)&&lines[end].Trim()!=""&&!lines[end].TrimStart().StartsWith("#"))end++;
+    CheckProxy(lines.GetRange(start+1,end-start-1),expected);
+    lines.RemoveRange(start+1,end-start-1);
+   }
+   var rest=lines.Skip(start+1).Take(End(start)-start-1).Where(x=>x.Trim()!=""&&!x.TrimStart().StartsWith("#")).ToList();
+   if(after.Listeners.Count==0&&rest.Count==0){
+    if(before.EmptyListeners!=null&&(Regex.IsMatch(before.EmptyListeners,empty)||Regex.IsMatch(before.EmptyListeners,block)))lines[start]=before.EmptyListeners;
+    else lines.RemoveAt(start);
+    return;
+   }
+   foreach(var item in after.Listeners){
+    string port=@"(?<![0-9])"+item.N("port")+@"(?![0-9])";
+    Util.Require(!rest.Any(line=>line.Contains(item.S("name"))||Regex.IsMatch(line,port)),"专属终端与订阅中的监听名称或端口冲突。请重新分配。");
+   }
+   lines.InsertRange(start+1,after.Listeners.Select(m=>mark+Util.J(m)));
+  }
   void Dns(Layer before,Layer after){
    if(before.Dns.Count+after.Dns.Count==0)return;
    int start=Index("dns");int end=End(start);
@@ -96,7 +138,7 @@ namespace PureIP {
    if(pos+1>=lines.Count||!lines[pos+1].StartsWith("    "))lines.RemoveAt(pos);
   }
   public string Apply(Layer before,Layer after){
-   Rules(before,after);Proxies(before,after);Dns(before,after);
+   Rules(before,after);Proxies(before,after);Dns(before,after);Listeners(before,after);
    return String.Join(newline,lines);
   }
  }
@@ -124,14 +166,16 @@ namespace PureIP {
    }
   }
   public static void Verify(Engine before,Engine after,Layer oldLayer,Layer next){
-   Util.Require(after.Port==before.Port&&after.Tun==before.Tun&&after.Mode==before.Mode&&after.Device==before.Device,"Clash 模式或监听端口意外变化。");
+   Util.Require(after.Port==before.Port&&after.HttpPort==before.HttpPort&&after.Tun==before.Tun&&after.Mode==before.Mode&&after.Device==before.Device,"Clash 模式或监听端口意外变化。");
    string[] rules1=before.Rules.Skip(oldLayer.Rules.Count).Select(x=>x.S("type")+"\n"+x.S("payload")+"\n"+x.S("proxy")).ToArray();
    string[] rules2=after.Rules.Skip(next.Rules.Count).Select(x=>x.S("type")+"\n"+x.S("payload")+"\n"+x.S("proxy")).ToArray();
    Util.Require(rules1.SequenceEqual(rules2),"订阅原有规则校验失败。");
    for(int i=0;i<next.Rules.Count;i++){
     string r=next.Rules[i];var actual=after.Rules[i];
     Util.Require(r.EndsWith(","+actual.S("proxy"),StringComparison.Ordinal)&&(!r.StartsWith("PROCESS-PATH-REGEX,")||r.Contains(","+actual.S("payload")+",")),"新规则未按预期加载。");
+    if(r.StartsWith("IN-NAME,"))Util.Require(actual.S("type")=="InName"&&r=="IN-NAME,"+actual.S("payload")+","+actual.S("proxy"),"专属终端规则校验失败。");
    }
+   Terminal.VerifyPorts(after,oldLayer,next);
    foreach(var m in next.Proxies)Util.Require(after.Exits.ContainsKey(m.S("name")),"本地 VPN 未能载入。");
    foreach(var ex in before.Exits.Values.Where(n=>n.Type=="Selector"&&n.Name!="GLOBAL"&&n.Now!="")){
     Exit a;Util.Require(after.Exits.TryGetValue(ex.Name,out a)&&a.Now==ex.Now,"订阅的手动策略发生变化，请检查 Clash 的记忆选择设置。");
@@ -144,7 +188,7 @@ namespace PureIP {
   }
   public void Save(Plan plan){
    Profile.Check();
-   if(plan.Version==1){plan=Util.Clone(plan);plan.Version=2;}
+   if(plan.Version!=Plan.CurrentVersion)plan=Util.Clone(plan).Upgrade();
    var script=Profile.Text(Profile.Script);var yaml=Profile.Text(Profile.Config);
    Util.Require(Util.Hash(script)==ScriptHash&&Util.Hash(yaml)==ConfigHash,"Clash 配置已更新，请刷新并重新核对线路。");
    var api=new Control(yaml);var before=api.Inspect(false);
@@ -152,8 +196,9 @@ namespace PureIP {
    var layer=Compiler.Build(plan,before,true);
    var old=Existing==null?new Layer():Existing.Layer;
    string original;ScriptFile.Unwrap(script,out original);
-   var nextScript=ScriptFile.Wrap(original,new Package{Plan=plan,Layer=layer});
+   Terminal.CheckPorts(before,old,layer);
    var nextYaml=new Overlay(yaml).Apply(old,layer);
+   var nextScript=ScriptFile.Wrap(original,new Package{Plan=plan,Layer=layer});
    string dir=Path.Combine(Profile.Home(),"history");
    Directory.CreateDirectory(dir);
    var path=Path.Combine(dir,DateTime.Now.ToString("yyyyMMdd-HHmmss-fff")+".json");
@@ -185,7 +230,9 @@ namespace PureIP {
       Profile.Check();
       Util.Require(Profile.Text(Profile.Config)==yaml,"订阅已变化。");
       api.Reload(yaml);
-      Verify(before,api.Inspect(false),old,old);
+      var rolledBack=api.Inspect(false);
+      Verify(before,rolledBack,old,old);
+      Terminal.VerifyPorts(rolledBack,layer,old);
      }
     }catch{recovered=false;}
     if(recovered)try{File.Delete(pending);}catch{}

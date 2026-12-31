@@ -16,7 +16,7 @@ function listen(s){listeners.push(s);return new Promise(r=>s.listen(0,'127.0.0.1
 function proxy(tag){
  return listen(net.createServer(s=>{s.on('error',()=>{});let ready=false;s.on('data',d=>{
   if(!ready){if(d.toString().startsWith("OPTIONS "))return s.end("HTTP/1.1 405 Method not allowed\r\nContent-Length: 0\r\n\r\n");if(!d.toString().startsWith('CONNECT '))return s.destroy();ready=true;s.write('HTTP/1.1 200 Connection established\r\n\r\n');}
-  else{receipts.push(tag);if(d.toString().startsWith("keep"))s.write("ready\r\n");else s.end(tag+'\r\n')}
+  else{receipts.push(tag);if(d.toString().startsWith("keep"))s.write("ready\r\n");else if(d.toString().startsWith("GET "))s.end("HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: "+tag.length+"\r\n\r\n"+tag);else s.end(tag+'\r\n')}
  })}))
 }
 const get=(p)=>new Promise((ok,no)=>http.get({socketPath,path:p,timeout:2600},r=>{let buf='';r.on('data',d=>buf+=d);r.on('end',()=>ok(JSON.parse(buf)))}).on('error',no).on('timeout',function(){this.destroy()}));
@@ -83,7 +83,31 @@ async function main(){
  };
  testJS();await test(app,'alpha');await test(helper,'alpha');await test(other,'beta');await test(foreign,'original');
  await test(helper,'beta','a.test.invalid:443');await test(app,'LAN','127.0.0.1:'+echo);
+ await task('conflict');await task('terminal');
+ const terminal=testJS().listeners[0],tport=terminal.port;
+ assert.equal(terminal.name,'PureIP-CLI-dedicated');assert.equal(terminal.listen,'127.0.0.1');
+ assert.throws(()=>vm.runInNewContext(fs.readFileSync(js,'utf8')+"\nmain(cfg,'lab')",{cfg:{listeners:[{name:'custom',port:tport}]}}),/conflict/);
+ const cli=(want,url='terminal.invalid:443')=>command(path.join(run,other),[String(tport),url,want]);
+ await test(other,'alpha');await cli('beta');await cli('LAN','127.0.0.1:'+echo);
+ const dedicated=net.createConnection({host:'127.0.0.1',port:tport},()=>dedicated.write("CONNECT scoped.invalid:443 HTTP/1.1\r\nHost: scoped.invalid:443\r\n\r\n"));
+ dedicated.on("error",()=>{});await new Promise(r=>dedicated.once("data",r));
+ dedicated.write('keep\r\n');await new Promise(r=>dedicated.once("data",r));
+ const scoped=(await get('/connections')).connections.find(c=>+c.metadata.sourcePort===dedicated.localPort);
+ assert.equal(scoped.metadata.inboundName,terminal.name);assert.equal(scoped.chains[0],'beta');dedicated.destroy();
+ console.log('PASS actual connection metadata confirms terminal name and chain');
+ await task('terminal-sites');await test(app,'alpha','sub.app.invalid:443');await test(app,'beta','one.app.invalid:443');
+ await test(other,'beta','sub.app.invalid:443');await test(foreign,'original','one.app.invalid:443');
+ await cli('alpha','sub.app.invalid:443');await cli('beta','one.app.invalid:443');await cli('beta','test.invalid:443');
+ await cli('LAN','127.0.0.1:'+echo);await task('command');
+ assert.equal(testJS().listeners[0].port,tport);
+ await task('terminal-fallback');await cli('beta','unmatched.invalid:443');
+ await test(app,'beta','unmatched.invalid:443');await test(app,'alpha','sub.app.invalid:443');
+ console.log('PASS per-app sites and command inbound with precedence over command EXE');
  await task('fixed');
+ await assert.rejects(new Promise((resolve,reject)=>{
+  const c=net.createConnection({port:tport,host:'127.0.0.1'},()=>{c.end();resolve()});c.on('error',reject)
+ }),{code:'ECONNREFUSED'});
+ console.log('PASS old terminal listener closed');
  const inUse=testJS();
  assert(inUse.rules.some(s=>s.includes('_extra>')&&s.endsWith(',beta')));
  const wrapped=fs.readFileSync(js,'utf8');

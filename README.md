@@ -1,7 +1,7 @@
 <div align="center">
   <img src="docs/CX.png" width="90" height="90" alt="CX">
   <h1>纯净ip配置器 · PureIP CX</h1>
-  <p><strong>给 Windows 应用分别选线路，让专属助手跟随主程序。</strong></p>
+  <p><strong>给应用选节点，按网站分流，让终端命令沿用同一套规则。</strong></p>
   <p>Windows 10 / 11　 ·　 Clash Verge Rev　 ·　 Mihomo　 ·　 C# / WPF</p>
   <p>
     <a href="https://galaxyxora-cloud.github.io/PureIP-CX/"><strong>交互展示</strong></a>　 ·　
@@ -9,39 +9,40 @@
     <a href="CHANGELOG.md">版本记录</a>　 ·　
     <a href="docs/开发与验证.md">构建与测试</a>
   </p>
-  <img src="docs/午夜蓝.png" alt="午夜蓝界面。Chrome 跟随 Clash，Cursor 和 Antigravity 各自固定节点，记事本直连" width="1050">
+  <img src="docs/午夜蓝.png" alt="午夜蓝界面。Chrome 按网站分流，Cursor 与专属终端共用固定节点，记事本直连" width="1050">
   <p><sub>示例线路与状态　 ·　 <a href="docs/冰川白.png">冰川白</a>　 <a href="docs/玉石青.png">玉石青</a>　 <a href="docs/曜石黑.png">曜石黑</a></sub></p>
 </div>
 
 PureIP CX 是 Clash Verge Rev 的 Windows 本地分流工具。你可以让浏览器跟随 Clash，给编辑器选一个固定节点，或让某个应用走已启动的本地 VPN。默认保留其余应用的原有分流规则。应用完成后可以退出配置器，保持 Clash 运行即可。
 
-## 下载 v2.1.0
+## 下载 v2.2.0
 
 | 版本 | 适合谁 | 下载 |
 | --- | --- | --- |
-| 安装版 | 想选择安装目录或原地升级的用户 | [Windows 安装包 · 658 KiB](https://github.com/galaxyxora-cloud/PureIP-CX/releases/download/v2.1.0/PureIP-CX-2.1.0-Setup.exe) |
-| 便携版 | 解压到可写目录，直接打开 `纯净ip配置器.exe` | [便携 ZIP · 305 KiB](https://github.com/galaxyxora-cloud/PureIP-CX/releases/download/v2.1.0/PureIP-CX-2.1.0-Portable.zip) |
-| 校验文件 | 在 PowerShell 中用 `Get-FileHash` 核对 SHA-256 | [SHA256SUMS.txt](https://github.com/galaxyxora-cloud/PureIP-CX/releases/download/v2.1.0/SHA256SUMS.txt) |
+| 安装版 | 想选择安装目录或原地升级的用户 | [Windows 安装包 · 700 KiB](https://github.com/galaxyxora-cloud/PureIP-CX/releases/download/v2.2.0/PureIP-CX-2.2.0-Setup.exe) |
+| 便携版 | 解压到可写目录，直接打开 `纯净ip配置器.exe` | [便携 ZIP · 322 KiB](https://github.com/galaxyxora-cloud/PureIP-CX/releases/download/v2.2.0/PureIP-CX-2.2.0-Portable.zip) |
+| 校验文件 | 在 PowerShell 中用 `Get-FileHash` 核对 SHA-256 | [SHA256SUMS.txt](https://github.com/galaxyxora-cloud/PureIP-CX/releases/download/v2.2.0/SHA256SUMS.txt) |
 
 安装器优先建议非系统 D 盘的 `D:\Apps\纯净ip配置器`。没有合适的非系统固定盘时会要求手选，不默认安装到 C 盘。[查看安装界面](docs/安装预览.png)
 
 需要 .NET Framework 4.8 和运行中的 [Clash Verge Rev](https://github.com/clash-verge-rev/clash-verge-rev)。软件不附带订阅、节点或代理内核。发布包尚未做 Windows 代码签名，请核对来源和哈希。实测 Windows 10 22H2 x64、Clash Verge Rev 2.6.0、Mihomo v1.19.35。Windows 11 尚待实机验证。
 
-## 三步固定一个应用
+## 给一个应用单独选线路
 
 1. 在 Clash Verge Rev 选中订阅，使用**规则模式**。确保应用的流量进入 Mihomo。没有使用系统代理的程序通常还需要 TUN 接管，配置器不会替你切换系统代理或 TUN。
-2. 搜索应用，点击右侧 **固定节点**，选择一个具体节点。对于上方已配置的应用，点击它自己的出站线路，再选「固定节点」。要让公网流量都使用该线路，选择该应用行的「全局」。
-3. 预览并**应用规则**。让应用建立新连接，再到「连接检查」核对实际链路。首屏的「启用全部预设」用于整组启用。第一次只编辑一个应用时，其余未修改的预设会自动跳过。
+2. 搜索应用或用「添加应用」定位 EXE。点击 **选线路 → 固定节点**，选中节点后会为这个应用开启「全局」。也可以选择策略组，或直接点「规则」按网站分流。
+3. 在「YAML 预览 → 按应用查看」核对生成的规则，点击 **应用规则** 保存整个方案。让应用建立新连接，再到「连接检查」核对实际链路。首屏的「启用全部预设」用于整组启用。第一次只编辑一个应用时，其余未修改的预设会自动跳过。
 
 | 想达到的效果 | 应用模式 | 出站选择 |
 | --- | --- | --- |
+| 只让 Chrome 访问指定域名时走某个节点 | 规则 | 添加域名 → 固定节点，其他请求直连 |
 | Chrome 国内优先直连，其他请求跟随主策略 | 智能 | 跟随 Clash |
 | Cursor 或 Antigravity 单独使用某个节点 | 全局 | 固定节点 → 选择具体线路 |
 | 主策略改变时自动跟随指定组 | 全局或智能 | 策略组 → 选择目标组 |
 | 单独使用本地代理或 VPN | 全局或智能 | 本地 VPN → 选择已添加的出口 |
 | 交给系统路由 | 直连 | 出站选择自动收起 |
 
-「全局」仅用于当前应用，仍保留局域网和自定义域名例外。「直连」会受到 Windows 路由和系统 VPN 影响。智能模式需要可用的 GeoSite 与 GeoIP 数据。应用行再次点击已选模式会移除独立规则。
+「全局」仅用于当前应用，仍保留局域网和自定义域名例外。「直连」会受到 Windows 路由和系统 VPN 影响。智能模式需要可用的 GeoSite 与 GeoIP 数据。再次点击已选的「全局」「智能」或「直连」会移除该应用的独立规则。再次点击「规则」可编辑域名，需要移除时点「… → 移除规则」。
 
 <details>
 <summary><strong>默认线路、策略组与固定节点的区别</strong></summary>
@@ -54,6 +55,49 @@ PureIP CX 是 Clash Verge Rev 的 Windows 本地分流工具。你可以让浏�
 [查看节点选择界面](docs/固定节点.png)
 
 </details>
+
+## 为同一个应用按网站分流
+
+打开应用行的「规则」，点击「添加域名」，选好线路后保存域名，再设置「未匹配的请求」。例如，可以这样配置 Chrome。
+
+| 网站 | 匹配方式 | 出站 |
+| --- | --- | --- |
+| `docs.example.org` | 精确 | 固定新加坡 02 |
+| `example.org` | 包含子域名 | 跟随主策略组 |
+| 其他网站 | 未匹配的请求 | 直接连接 |
+
+点击「使用规则」，预览并应用。精确规则优先于同名后缀，更具体的子域名优先。每个应用最多 64 条。全局「域名与 DNS」中的路由例外优先，其他应用访问同一网站时仍按自己的规则处理。
+
+未命中时默认直连，也能改成节点、策略组、本地 VPN 或拦截。需要 Mihomo 能识别目标域名，只有 IP 的请求可能落到未匹配选项。若不希望未识别的流量直连，请改选合适的出站。
+
+[专属规则截图](docs/专属规则.png) · [交互示例](https://galaxyxora-cloud.github.io/PureIP-CX/#demo)
+
+## 让终端命令走代理
+
+- **按命令本身分流**　点右上角「终端代理 → 使用 Clash 规则」，选择 PowerShell 或 CMD，再点「打开终端」。此时按实际联网的程序匹配，例如 `curl.exe`。也可复制命令到已有窗口执行。
+- **跟随某个应用**　先给应用设置线路或规则，点「… → 启用专属终端」，保存并应用，再从「终端代理」打开该应用的终端。也可以直接在「终端代理」中点应用旁的「启用」。从这里发出的代理请求使用该应用的规则，优先于命令自身的进程规则。
+
+在程序目录下用 PowerShell 启动，示例中的 `Cursor` 可替换为已启用专属终端的应用名称、ID 或完整路径。
+
+```powershell
+# 打开使用 Clash 规则的 PowerShell
+.\纯净ip配置器.exe --terminal
+
+# 打开沿用 Cursor 规则的 CMD
+.\纯净ip配置器.exe --terminal --cmd --app Cursor
+
+# 只为一次命令及其子进程设置代理，等待完成并读取退出码
+& '.\纯净ip配置器.exe' --run --app Cursor -- curl.exe -I https://example.org/ | Out-Host
+$LASTEXITCODE
+```
+
+`--run` 也可省略 `--app Cursor`，此时使用现有混合或 HTTP 端口。请传入可执行文件名和参数。示例通过管道让 PowerShell 等待图形程序退出。
+
+代理环境变量只影响该终端及其子进程，不修改系统设置。复制到已有窗口执行会覆盖窗口内的代理变量。忽略环境变量的工具需手动指定代理或使用 TUN。若 Clash 启用了代理认证，请在对应工具里配置凭据。
+
+专属终端在 Mihomo 中增加一个绑定 `127.0.0.1` 的 HTTP 端口，本机其他进程也能使用。**关闭终端不会移除端口**。在应用详情中关闭「启用专属终端」并应用即可移除。端口冲突时点「重新分配」，再应用并重新打开终端。
+
+[终端代理截图](docs/终端代理.png)
 
 <a id="processes"></a>
 
@@ -76,7 +120,8 @@ Chrome 自动预设限于已发现的安装目录或标准 Google Chrome 路径�
 ## 如何确认走对了线路
 
 - **实际连接**　在「连接检查」刷新，看应用或助手的路径和策略链。既有连接可能继续走旧线路，配置器不会为了一个应用清空其他连接。运行绿点只表示程序在运行。
-- **出口 IP**　点击应用旁的图钉，或顶部「检测 IP」。确认后才会通过临时隔离内核访问 Cloudflare，并核对请求命中的节点。结果在内存中保留，界面刷新后不再显示超过十分钟的样本。动态提供器、负载均衡或复杂代理链可能无法独立检测。
+- **出口 IP 与纯净度**　点击顶部「IP 纯净度」或应用旁的盾牌。可先选择待测线路，不改变原有节点。「测纯净度」调用 [ipnet.coffee](https://ipnet.coffee/en/api/docs)，显示出口 IP、地区、网络类型、风险标记、DNS 黑名单命中和服务方给出的 0–100 分。分数越高表示该服务识别的风险越少，数据缺失或降级时会提示。[查看示例结果](docs/IP纯净度.png)
+- **隐私与限制**　只想核对 IP 和地区时点「仅查 IP」，这会访问 Cloudflare。两种检测均需主动触发，所选服务会看到被测出口 IP。配置器不发送订阅、节点名称或应用路径。样本只在内存中保留，界面刷新后不再显示超过十分钟的结果。ipnet.coffee 免费接口有频率限制，仅供个人、测试与非商业使用，详见[服务条款](https://ipnet.coffee/en/api/terms)。检测使用临时隔离内核并核对实际链路，动态提供器、负载均衡或复杂代理链可能无法独立检测。
 - **延迟**　点击测速时才会由 Clash 请求 Google 的 gstatic 204 测试地址。地区标签来自节点名称。**固定节点并不保证固定公网 IP**，也无法保证网站的地区判断、账号资格或 IP 信誉。
 
 ## 本地 VPN 与 DNS
@@ -87,10 +132,10 @@ Chrome 自动预设限于已发现的安装目录或标准 Google Chrome 路径�
 
 ## 偏好、升级与恢复
 
-- 默认午夜蓝。[设置与外观](docs/设置与外观.png)提供四种配色，CX 窗口图标同步变化。可以按需创建同色桌面快捷方式。EXE 和安装包保留蓝色文件图标。
+- 默认午夜蓝。[设置与外观](docs/设置与外观.png)提供四种配色，CX 窗口图标同步变化。点击「创建桌面快捷方式」后，它也会随主题变化。若图标仍旧，点「刷新图标」或「修复图标」。同名的其他安装或手动修改过的快捷方式会保留，请从快捷方式指向的版本修改主题。EXE 和安装包保留蓝色文件图标。
 - `F5` 刷新当前订阅，`Ctrl+S` 应用方案，`Esc` 返回。切换订阅后请刷新，各订阅独立保存。
 - 程序仅在操作时读取状态，不安装常驻服务。应用规则时更新当前订阅的独立扩展脚本、生成配置和内核规则。历史与偏好保存在 EXE 旁的 `CX-Data`，最多保留最近 30 份应用前方案。原脚本备份可能包含私人设置，请勿公开。
-- 升级前关闭应用，使用安装版选择原目录，或只替换便携版 EXE。新版可以读取旧版方案。若需要降级，请先撤除新版托管规则，旧版可能不认识新版的助手与固定节点。
+- 升级前关闭应用，使用安装版选择原目录，或只替换便携版 EXE。新版能读取格式 1 和 2，应用后保存为格式 3。降级前请在新版撤除托管规则并应用，旧版无法读取格式 3。
 - 恢复时在「历史备份」中载入历史方案，核对后应用。卸载前请先「撤除托管规则」并应用。直接删除 EXE 不会撤销 Clash 中已保存的规则。
 
 [版本记录](CHANGELOG.md)　·　[开发与测试](docs/开发与验证.md)　·　[提交问题](https://github.com/galaxyxora-cloud/PureIP-CX/issues)

@@ -6,7 +6,7 @@ $Compact=!$Native -and [bool](Test-Path -LiteralPath "$env:WINDIR\Microsoft.NET\
 if($Compact -or !(Test-Path -LiteralPath "$fw\csc.exe")){$fw=Join-Path $env:WINDIR 'Microsoft.NET\Framework\v4.0.30319'}
 $refs=@('/r:System.Xaml.dll','/r:System.Web.Extensions.dll','/r:System.Drawing.dll','/r:System.Windows.Forms.dll')
 foreach($lib in 'WindowsBase','PresentationCore','PresentationFramework'){$refs+="/r:$fw\WPF\$lib.dll"}
-$base=@('src\Version.cs','src\Models.cs','src\Catalog.cs','src\ProcessTree.cs','src\Engine.cs','src\Rules.cs','src\Overlay.cs')
+$base=@('src\Version.cs','src\Models.cs','src\Catalog.cs','src\ProcessTree.cs','src\Engine.cs','src\Rules.cs','src\Overlay.cs','src\Terminal.cs')
 if(!(Test-Path -LiteralPath 'build')){New-Item -ItemType Directory -Path build|Out-Null}
 $version=[regex]::Match([IO.File]::ReadAllText((Resolve-Path 'src\Version.cs').Path),'const string Value="(\d+\.\d+\.\d+)"').Groups[1].Value
 if(!$version){throw 'Missing product version'}

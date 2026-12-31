@@ -65,10 +65,25 @@ namespace PureIP {
    return s;
   }
  }
+ public class AppSite {
+  public string Host="",Target="default";
+  public bool Suffix=true;
+  public string Match(){return (Suffix?"DOMAIN-SUFFIX,":"DOMAIN,")+Host;}
+ }
  public class ProgramRule {
   public string Id=Util.Id(),Name="",Path="",Preset="",Target="default",Mode="full";
   public bool Children, SystemApp;
   public List<string> Helpers=new List<string>();
+  public List<AppSite> Sites=new List<AppSite>();
+  public string Fallback="direct";
+  public int TerminalPort;
+  public string Inbound(){return "PureIP-CLI-"+Id;}
+  public Map Listener(){
+   return new Map{{"name",Inbound()},{"type","http"},{"listen","127.0.0.1"},{"port",TerminalPort}};
+  }
+  public bool Uses(string key){
+   return Mode=="rules"?Fallback==key||Sites.Any(s=>s.Target==key):Mode!="direct"&&Target==key;
+  }
   public bool OwnsFile(string path){
    return !String.IsNullOrEmpty(path)&&(Util.Same(Path,path)||Helpers.Any(x=>Util.Same(x,path)));
   }
@@ -139,7 +154,8 @@ namespace PureIP {
   public string DnsKey(){return (Suffix?"+.":"")+Host;}
  }
  public class Plan {
-  public int Version=2;
+  public const int CurrentVersion=3;
+  public int Version=CurrentVersion;
   public string Scope="keep",Default="follow";
   public List<ProgramRule> Programs=new List<ProgramRule>();
   public List<DomainRule> Domains=new List<DomainRule>();
@@ -155,8 +171,13 @@ namespace PureIP {
    if(key.StartsWith("fixed:"))return "固定 · "+Util.Clean(key.Substring(6));
    return key.StartsWith("node:")?Util.Clean(key.Substring(5)):"未指定";
   }
+  public string SitesSummary(ProgramRule app){return app.Sites.Count+" 条专属规则  ·  其余"+(app.Fallback=="direct"?"直连":"走 "+Friendly(app.Fallback));}
   public static Plan Initial(){return new Plan{Programs=Catalog.Presets()};}
-  public bool Uses(string key){return Default==key||Programs.Any(p=>p.Target==key&&p.Mode!="direct")||Domains.Any(d=>d.Target==key);}
+  public bool Uses(string key){return Default==key||Programs.Any(p=>p.Uses(key))||Domains.Any(d=>d.Target==key);}
+  public Plan Upgrade(){
+   Util.Require(Version>=1&&Version<=CurrentVersion,"请使用创建此方案的版本或更高版本。");
+   Version=CurrentVersion;return this;
+  }
  }
  public class Exit {
   public string Name,Type,Now;
@@ -170,12 +191,12 @@ namespace PureIP {
   public List<string> Members=new List<string>();
  }
  public class Flow {
-  public string Path,Host,Rule;
+  public string Path,Host,Rule,Inbound;
   public string[] Chain;
  }
  public class Engine {
   public string Version="",Mode="",Main="",Device="",ProcessMode="";
-  public int Port;
+  public int Port,HttpPort,ServerPid;
   public bool Tun;
   public List<int> Ports=new List<int>();
   public List<Map> Rules=new List<Map>();

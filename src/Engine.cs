@@ -6,11 +6,16 @@ using System.Text;
 using System.Text.RegularExpressions;
 using System.IO;
 using System.IO.Pipes;
+using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
 using Map=System.Collections.Generic.Dictionary<string,object>;
 
 namespace PureIP {
  internal sealed class Control {
   readonly string pipe;
+  int serverPid;
+  [DllImport("kernel32.dll",SetLastError=true)]
+  static extern bool GetNamedPipeServerProcessId(SafePipeHandle handle,out int pid);
   public Control(string yaml){
    var m=Regex.Match(yaml,@"(?m)^external-controller-pipe: *\\\\\.\\pipe\\verge-mihomo-(?:sidecar-release|production)-([a-fA-F0-9]{32,128})\s*$");
    Util.Require(m.Success,"未找到 Clash Verge 的本机管理管道。请先启动支持命名管道的 Windows 版 Clash Verge。");
@@ -36,6 +41,11 @@ namespace PureIP {
   Map Exchange(string path,string body){
    using(var p=new NamedPipeClientStream(".",pipe,PipeDirection.InOut,PipeOptions.Asynchronous,System.Security.Principal.TokenImpersonationLevel.Identification)){
     p.Connect(1400);
+    int pid;
+    if(GetNamedPipeServerProcessId(p.SafePipeHandle,out pid)){
+     Util.Require(serverPid==0||serverPid==pid,"内核在读取期间重启，请刷新后重试。");
+     serverPid=pid;
+    }
     using(var timer=new Timer(_=>{try{p.Dispose();}catch{}},null,body==null?6500:24000,Timeout.Infinite)){
      var bdy=body==null?new byte[0]:Util.U8.GetBytes(body);
      var h=Encoding.ASCII.GetBytes((body==null?"GET ":"PUT ")+path+" HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nAccept-Encoding: identity\r\nContent-Type: application/json\r\nContent-Length: "+bdy.Length+"\r\n\r\n");
@@ -67,6 +77,7 @@ namespace PureIP {
   public Engine Inspect(bool flows=true,Engine previous=null){
    var e=new Engine();
    var cfg=Call("/configs");e.Mode=cfg.S("mode");e.Tun=cfg.M("tun").B("enable");e.Device=cfg.M("tun").S("device");e.Port=cfg.N("mixed-port");e.ProcessMode=cfg.S("find-process-mode");
+   e.HttpPort=cfg.N("port");e.ServerPid=serverPid;
    e.Ports=new[]{"mixed-port","socks-port","port","tproxy-port","redir-port"}.Select(k=>cfg.N(k)).Where(n=>n>0).Distinct().ToList();
    e.Version=previous!=null?previous.Version:Call("/version").S("version");
    var proxies=Call("/proxies").M("proxies");
@@ -86,8 +97,9 @@ namespace PureIP {
    }
    if(flows){
     foreach(var f in Call("/connections").A("connections").OfType<Map>()){
-     var m=f.M("metadata");string proc=m.S("processPath");if(proc=="")continue;
-     e.Flows.Add(new Flow{Path=proc,Host=m.S("host"),Rule=f.S("rule"),Chain=f.A("chains").OfType<string>().Reverse().ToArray()});
+     var m=f.M("metadata");string proc=m.S("processPath"),inbound=m.S("inboundName");
+     if(proc==""&&!inbound.StartsWith("PureIP-CLI-",StringComparison.Ordinal))continue;
+     e.Flows.Add(new Flow{Path=proc,Inbound=inbound,Host=m.S("host"),Rule=f.S("rule"),Chain=f.A("chains").OfType<string>().Reverse().ToArray()});
     }
    }
    return e;

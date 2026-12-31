@@ -5,25 +5,12 @@ using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Diagnostics;
-using System.Collections.Generic;
 using System.Net;
 using System.Net.Sockets;
 using System.Net.Security;
 using System.Security.Authentication;
-using System.Windows;
-using System.Windows.Controls;
 using Map=System.Collections.Generic.Dictionary<string,object>;
 namespace PureIP {
- internal sealed class Reading {
-  public string Ip,Country;
-  public DateTime At;
-  public static Reading Parse(string data){
-   string raw=Regex.Match(data,@"(?m)^ip=([a-fA-F0-9.:]+)\r?$").Groups[1].Value;
-   string code=Regex.Match(data,@"(?m)^loc=([A-Z]{2})\r?$").Groups[1].Value;
-   IPAddress ip;Util.Require(IPAddress.TryParse(raw,out ip)&&!IPAddress.IsLoopback(ip)&&code!=""&&!ip.IsIPv6LinkLocal,"检测服务没有返回有效的 IP 与地区。");
-   return new Reading{Ip=ip.ToString(),Country=code,At=DateTime.Now};
-  }
- }
  internal static class ExitTest {
   // No persistent test listener or change to the primary controller. We only
   // pass the selected standalone outbound to the temporary core in memory.
@@ -75,39 +62,67 @@ namespace PureIP {
    }
    throw new IOException();
   }
-  static string Body(Stream s,string header){
+  internal static string Body(Stream s,string header){
+   // Chunk lengths count bytes, not UTF-16 characters. Decode UTF-8 only
+   // after dechunking so split Chinese labels survive transport.
+   const int limit=65536;
    using(var ms=new MemoryStream()){
-    byte[] buf=new byte[2048];int n;
-    while((n=s.Read(buf,0,buf.Length))>0){ms.Write(buf,0,n);if(ms.Length>32768)throw new IOException();}
-    string data=Encoding.ASCII.GetString(ms.ToArray());
-    if(header.IndexOf("Transfer-Encoding: chunked",StringComparison.OrdinalIgnoreCase)<0)return data;
-    var decoded=new StringBuilder();int pos=0;
-    while(pos<data.Length){
-     int e=data.IndexOf("\r\n",pos,StringComparison.Ordinal);if(e<0)throw new IOException();
-     int len=Convert.ToInt32(data.Substring(pos,e-pos).Split(';')[0],16);pos=e+2;
-     if(len==0)break;decoded.Append(data,pos,len);pos+=len+2;
+    var buf=new byte[4096];int n;
+    while((n=s.Read(buf,0,buf.Length))>0){ms.Write(buf,0,n);if(ms.Length>limit)throw new IOException();}
+    var bytes=ms.ToArray();
+    if(!Regex.IsMatch(header,@"(?im)^transfer-encoding:\s*chunked\s*$")){
+     var length=Regex.Match(header,@"(?im)^content-length:\s*([0-9]+)\s*$");
+     int count;
+     if(length.Success&&(!Int32.TryParse(length.Groups[1].Value,out count)||count!=bytes.Length))throw new IOException();
+     return Util.U8.GetString(bytes);
     }
-    return decoded.ToString();
+    using(var decoded=new MemoryStream()){
+     int pos=0;
+     while(pos<bytes.Length){
+      int end=Array.IndexOf<byte>(bytes,13,pos),len;
+      if(end<pos||end-pos>128||end+1>=bytes.Length||bytes[end+1]!=10||
+       !Int32.TryParse(Encoding.ASCII.GetString(bytes,pos,end-pos).Split(';')[0],System.Globalization.NumberStyles.HexNumber,System.Globalization.CultureInfo.InvariantCulture,out len)||len<0)throw new IOException();
+      pos=end+2;
+      if(len>bytes.Length-pos-2)throw new IOException();
+      if(len==0)return Util.U8.GetString(decoded.ToArray());
+      if(bytes[pos+len]!=13||bytes[pos+len+1]!=10)throw new IOException();
+      decoded.Write(bytes,pos,len);pos+=len+2;
+     }
+     throw new IOException();
+    }
    }
   }
-  static Reading Trace(int port,string auth,Control test,string expected){
-   const string host="www.cloudflare.com";
+  internal static void Connect(Stream net,string host,string auth){
+   string user=Convert.ToBase64String(Encoding.ASCII.GetBytes(auth));
+   byte[] hello=Encoding.ASCII.GetBytes("CONNECT "+host+":443 HTTP/1.1\r\nHost: "+host+":443\r\nProxy-Authorization: Basic "+user+"\r\n\r\n");
+   net.Write(hello,0,hello.Length);Util.Require(Header(net).StartsWith("HTTP/1.1 200 "),"检测端口未建立通道。");
+  }
+  internal static void Match(Control test,int source,string expected){
+   bool hit=test.Call("/connections").A("connections").OfType<Map>().Any(x=>x.M("metadata").N("sourcePort")==source&&x.A("chains").OfType<string>().FirstOrDefault()==expected);
+   Util.Require(hit,"无法确认请求确实经过指定线路，已丢弃结果。");
+  }
+  internal static Reading Fetch(Stream tls,bool quality){
+   string path=quality?"/api/v1/ip?locale=zh":"/cdn-cgi/trace";
+   byte[] request=Encoding.ASCII.GetBytes("GET "+path+" HTTP/1.1\r\nHost: "+Host(quality)+"\r\nCache-Control: no-cache\r\nConnection: close\r\nAccept-Encoding: identity\r\nUser-Agent: CX-PureIP/"+ProductVersion.Value+"\r\n\r\n");
+   tls.Write(request,0,request.Length);
+   var header=Header(tls);
+   Util.Require(!header.StartsWith("HTTP/1.1 429 "),"检测服务已限流，请稍后再试。不会自动重试。");
+   Util.Require(header.StartsWith("HTTP/1.1 200 "),quality?"纯净度接口暂不可用，请稍后重试或仅查询 IP。":"Cloudflare 检测服务无有效响应。");
+   string body=Body(tls,header);
+   return quality?Quality.Parse(body):Reading.Parse(body);
+  }
+  static string Host(bool quality){return quality?"ipnet.coffee":"www.cloudflare.com";}
+  static Reading Trace(int port,string auth,Control test,string expected,bool quality){
+   string host=Host(quality);
    using(var tcp=new TcpClient(AddressFamily.InterNetwork)){
     tcp.ReceiveTimeout=10000;tcp.SendTimeout=5000;tcp.Connect(IPAddress.Loopback,port);
     using(var abort=new Timer(_=>{try{tcp.Close();}catch{}},null,16500,Timeout.Infinite))
     using(var net=tcp.GetStream()){
-     string user=Convert.ToBase64String(Encoding.ASCII.GetBytes(auth));
-     byte[] hello=Encoding.ASCII.GetBytes("CONNECT "+host+":443 HTTP/1.1\r\nHost: "+host+":443\r\nProxy-Authorization: Basic "+user+"\r\n\r\n");
-     net.Write(hello,0,hello.Length);Util.Require(Header(net).StartsWith("HTTP/1.1 200 "),"检测端口未建立通道。");
+     Connect(net,host,auth);
      using(var tls=new SslStream(net,false)){
       tls.AuthenticateAsClient(host,null,SslProtocols.Tls12,false);
-      int source=((IPEndPoint)tcp.Client.LocalEndPoint).Port;
-      bool hit=test.Call("/connections").A("connections").OfType<Map>().Any(x=>x.M("metadata").N("sourcePort")==source&&x.A("chains").OfType<string>().FirstOrDefault()==expected);
-      Util.Require(hit,"无法确认请求确实经过指定线路，已丢弃结果。");
-      byte[] request=Encoding.ASCII.GetBytes("GET /cdn-cgi/trace HTTP/1.1\r\nHost: "+host+"\r\nCache-Control: no-cache\r\nConnection: close\r\nAccept-Encoding: identity\r\nUser-Agent: CX-PureIP/"+ProductVersion.Value+"\r\n\r\n");
-      tls.Write(request,0,request.Length);
-      var header=Header(tls);Util.Require(header.StartsWith("HTTP/1.1 200 "),"检测服务无有效响应。");
-      return Reading.Parse(Body(tls,header));
+      Match(test,((IPEndPoint)tcp.Client.LocalEndPoint).Port,expected);
+      return Fetch(tls,quality);
      }
     }
    }
@@ -136,11 +151,11 @@ namespace PureIP {
     string live=common+"mixed-port: "+port+"\nauthentication:\n- "+Layer.Quote(auth)+"\nproxies:\n"+outbound+"rules:\n- "+Layer.Quote("MATCH,"+name)+"\n";
     api.StartIsolated(live,pipe);
     var cfg=api.Call("/configs");
-    for(int i=0;cfg.N("mixed-port")!=port&&i<10;i++){Thread.Sleep(110);cfg=api.Call("/configs");}
+    for(int i=0;i<10&&(cfg.N("mixed-port")!=port||Catalog.ListenerPid(port,true)!=child.Id);i++){Thread.Sleep(110);cfg=api.Call("/configs");}
 #if TRACEPROBE
     Console.WriteLine("expected "+port+" actual "+cfg.S("mixed-port")+" matches="+api.Call("/rules").A("rules").OfType<Map>().Any(r=>r.S("proxy")==name)+" existing="+api.Call("/proxies").M("proxies").ContainsKey(name));
 #endif
-    Util.Require(cfg.N("mixed-port")==port&&!cfg.B("allow-lan")&&!cfg.M("tun").B("enable")&&!child.HasExited,"未能隔离检测环境。"+(cfg.N("mixed-port")==port?"":" 端口异常。")+(cfg.M("tun").B("enable")?" TUN 异常。":""));
+    Util.Require(cfg.N("mixed-port")==port&&!cfg.B("allow-lan")&&!cfg.M("tun").B("enable")&&!child.HasExited&&Catalog.ListenerPid(port,true)==child.Id,"未能隔离检测环境，请检查本机回环端口。");
     return check(port,auth,api,name);
    }finally{
     if(child!=null){
@@ -154,7 +169,7 @@ namespace PureIP {
     }catch{}
    }
   }
-  public static Reading Verify(Session current,Plan plan,string key,string expected){
+  public static Reading Verify(Session current,Plan plan,string key,string expected,bool quality=false){
    current.Profile.Check();
    var yaml=Profile.Text(current.Profile.Config);
    Util.Require(Util.Hash(yaml)==current.ConfigHash,"配置已更新，请刷新后重试。");
@@ -169,42 +184,10 @@ namespace PureIP {
     Util.Require(now.Exits.ContainsKey(expected)&&!now.Exits[expected].IsGroup,"当前没有单一出口。");
     outbound=Selected(yaml,expected);name=expected;
    }
-   var result=Run(outbound,name,Core(),Trace);
+   var result=Run(outbound,name,Core(),(port,auth,test,target)=>Trace(port,auth,test,target,quality));
    current.Profile.Check();
    Util.Require(leaf(api.Inspect(false))==expected&&Util.Hash(Profile.Text(current.Profile.Config))==current.ConfigHash,"检测期间线路已切换，结果已作废。");
    return result;
-  }
- }
- internal partial class MainWindow {
-  internal Dictionary<string,Reading> readings=new Dictionary<string,Reading>();
-  bool testing;
-  string MeasureKey(string key){
-   var leaf=ExitName(key);
-   if(leaf.StartsWith("local:")){
-    var v=plan.Locals.FirstOrDefault(x=>x.Key()==leaf);if(v!=null)leaf+=v.Kind+"|"+v.Address();
-   }
-   return (session==null?"":session.ConfigHash)+"|"+leaf;
-  }
-  string Measurement(string key){
-   Reading r;if(!readings.TryGetValue(MeasureKey(key),out r)||DateTime.Now-r.At>TimeSpan.FromMinutes(10))return null;
-   return r.Ip+" · "+r.Country;
-  }
-  void CheckExit(string key){
-   Util.Require(!testing&&!busy,"检测或加载正在进行中，请稍候。");
-   string expected=ExitName(key);var current=session;var copy=Util.Clone(plan);string cacheKey=MeasureKey(key);
-   Util.Require(current!=null&&expected!=""&&(Engine.Usable(expected)||expected.StartsWith("local:")),"未找到可检测的单一出口。");
-   Reading known;string previous=readings.TryGetValue(cacheKey,out known)?"上次检测   "+known.Ip+"  ·  "+known.Country+"   "+known.At.ToString("HH:mm:ss")+"\n\n":"";
-   Confirm("核实出口 IP",previous+Resolved(key)+"\n\n临时启动隔离内核，单独通过这条线路访问 Cloudflare 查询公网 IP 和地区。不会切换 Clash 节点。结果只代表本次测试，无法证明所有应用的出口或 Google 地区资格。","开始检测",()=>{
-    testing=true;var note=Para("正在检测 "+NodeText(key)+"，完成后自动释放临时内核。",14);
-    Dialog("核实出口 IP",note,null,Btn("后台检测",CloseDialog),457);var progress=dialog;
-    BackgroundJob(()=>ExitTest.Verify(current,copy,key,expected),r=>{
-     testing=false;readings[cacheKey]=r;
-     if(dialog==progress||dialog==null){
-      Draw();
-      Notify("实测出口   "+r.Ip+"\n地区   "+r.Country+"    ·    "+r.At.ToString("HH:mm:ss")+"\n\n结果来自 Cloudflare，仅在内存显示，不写入历史备份。节点标注地区可能与实际结果不同。");
-     }
-    },e=>{testing=false;if(dialog==progress||dialog==null){CloseDialog();Notify(e is InvalidOperationException?e.Message:"没有取得可核实的 IP。请检查该线路的连通性或稍后重试。");}});
-   });
   }
  }
 }

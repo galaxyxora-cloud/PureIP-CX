@@ -7,6 +7,14 @@ using System.Threading;
 class Client {
  static int Main(string[] args){
   if(args.Length<3)return 10;
+  if(args[0]=="env"){
+   var url=Environment.GetEnvironmentVariable("HTTPS_PROXY");
+   if(String.IsNullOrEmpty(url)||url!=Environment.GetEnvironmentVariable("HTTP_PROXY")||url!=Environment.GetEnvironmentVariable("ALL_PROXY"))return 13;
+   if(args.Length>3&&(args.Length!=8||args[3]!="a b"||args[4]!="c\"d"||args[5]!=""||args[6]!="e\\"||args[7]!="& %PATH% | < >"))return 14;
+   var proxy=new Uri(url);
+   if(!proxy.IsLoopback||proxy.Scheme!="http")return 15;
+   return Connect(proxy.Port.ToString(),args[1],args[2]);
+  }
   if(args[0]=="tree"){
    // Each generation sends its own request before launching the next EXE.
    int result=Connect(args[1],args[2],args[3]);

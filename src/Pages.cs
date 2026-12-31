@@ -151,19 +151,19 @@ namespace PureIP {
   }
   void Connections(){
    Put(header,Btn("刷新连接",RefreshConnections,"refresh",true),2);
-   var list=ListBody(PageRows("仅显示 Clash 能按进程路径确认的已选应用连接。刷新时读取快照，不持续监听，不记录浏览历史。","pulse"));
+   var list=ListBody(PageRows("按专属终端入口或进程路径归属连接。刷新时读取快照，不持续监听，不记录浏览历史。","pulse"));
    if(offline){list.Children.Add(Para(problem,14,skin.Warm));return;}
    list.Children.Add(MarginOf(Para("Mihomo  "+engine.Version+"     /     "+engine.Mode+"     /     混合端口  "+engine.Port+"     /     TUN  "+(engine.Tun?"已开启":"未开启"),14,skin.Ink),5,4,0,5));
    if(Dirty())list.Children.Add(MarginOf(Para("当前方案尚未应用，下方展示的是实际连接。",12.5,skin.Warm),5,4));
    var index=new ProgramIndex(plan.Programs);
-   var byApp=engine.Flows.ToLookup(f=>index.Owner(f.Path));
+   var byApp=engine.Flows.ToLookup(f=>FlowOwner(f,index));
    foreach(var a in plan.Programs){
     var flows=byApp[a].ToList();
     list.Children.Add(Label(a.Name+"   ·   "+flows.Count+" 条连接"));
-    string expected=a.Mode=="direct"?"直接连接":Resolved(a.Target);
+    string expected=a.Mode=="direct"?"直接连接":a.Mode=="rules"?plan.SitesSummary(a):Resolved(a.Target);
     list.Children.Add(MarginOf(Para((Dirty()?"待应用":"已配置")+"   /   "+ModeName(a.Mode)+"   /   "+expected,12.5,skin.Accent),0,0,6,7));
     if(flows.Count==0){list.Children.Add(Para("暂未检测到可识别的连接。打开应用并访问网络后刷新。"));continue;}
-    foreach(var bucket in flows.GroupBy(f=>Path.GetFileName(f.Path)+"   ·   "+f.Rule+"   /   "+String.Join("  →  ",f.Chain.Select(Util.Clean)))){
+    foreach(var bucket in flows.GroupBy(f=>(f.Inbound==a.Inbound()?"专属终端  ·  ":"")+Path.GetFileName(f.Path)+"   ·   "+f.Rule+"   /   "+String.Join("  →  ",f.Chain.Select(Util.Clean)))){
      string label=bucket.Key;string desc=String.Join("   ·   ",bucket.Select(f=>f.Host).Where(x=>x!="").Distinct().Take(4));if(desc=="")desc="未提供主机名";
      var line=Stack(false,Txt(label,13.5,skin.Ink,true),MarginOf(Txt(desc,12.3,skin.Sub),0,5));line.ToolTip=label+"\n"+desc;
      var flow=bucket.First();string group=flow.Chain.FirstOrDefault();
@@ -179,11 +179,34 @@ namespace PureIP {
    }
    if(plan.Programs.Count==0)Blank(list,"pulse","还没有已选应用","请先在应用分流页选择需要检查的应用。");
   }
-  void Yaml(){
+  ProgramRule FlowOwner(Flow f,ProgramIndex index){
+   if(!String.IsNullOrEmpty(f.Inbound)&&f.Inbound.StartsWith("PureIP-CLI-",StringComparison.Ordinal))
+    return plan.Programs.FirstOrDefault(a=>a.TerminalPort!=0&&a.Inbound()==f.Inbound);
+   return index.Owner(f.Path);
+  }
+  void Yaml(ProgramRule selected=null){
+   body.Children.Clear();
+   while(header.Children.Count>1)header.Children.RemoveAt(1);
    string text="";bool valid=true;
-   try{text=Compiler.Build(plan,engine,false).Preview();}catch(Exception ex){valid=false;text=Util.Message(ex);}
-   if(valid)Put(header,Btn("复制增量",()=>{Clipboard.SetText(text);status="已复制增量 YAML";Footer();},"copy",true),2);
-   var view=PageRows("仅预览本方案生成的规则、DNS 和本地出口。订阅地址、节点密钥和其他原始配置不会显示。","code");
+   try{
+    var layer=Compiler.Build(plan,engine,false);
+    if(selected!=null)layer=layer.ForApp(selected);
+    text=layer.Preview();
+   }catch(Exception ex){valid=false;text=Util.Message(ex);}
+   if(valid&&plan.Programs.Count>0){
+    var pick=Btn(selected==null?"按应用查看":selected.Name,()=>{
+     var list=Stack(false);
+     list.Children.Add(Choice("全部增量","包含应用、域名、DNS 与本地出站",()=>{CloseDialog();Yaml();},selected==null,"code"));
+     foreach(var a in plan.Programs){
+      var app=a;
+      list.Children.Add(MarginOf(Choice(a.Name,Via(a),()=>{CloseDialog();Yaml(app);},a==selected,"apps"),0,7,4));
+     }
+     Dialog("按应用查看",list,null,null,486);
+    },"filter");
+    pick.MaxWidth=195;Put(header,MarginOf(pick,0,0,10),1);
+   }
+   if(valid)Put(header,Btn("复制增量",()=>{Clipboard.SetText(text);Flash("已复制增量 YAML");},"copy",true),2);
+   var view=PageRows(selected==null?"仅预览本方案的增量。含本机路径，分享前请脱敏。节点密钥和订阅地址不会显示。":"仅显示 "+selected.Name+" 的应用与终端规则，不含共享例外。应用时仍写入整个方案。","code");
    var field=new TextBox{Text=text,TextWrapping=TextWrapping.Wrap,AcceptsReturn=true,IsReadOnly=true,FontFamily=new FontFamily("Consolas,Microsoft YaHei UI"),FontSize=13,Foreground=valid?skin.Ink:skin.Red,VerticalContentAlignment=VerticalAlignment.Top,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,Padding=new Thickness(5)};
    Put(view,Card(field,12),0,1);
   }
@@ -194,7 +217,7 @@ namespace PureIP {
    if(files.Length==0)Blank(list,"clock","暂无历史备份","首次应用前将自动保存原方案，备份只保存在这台电脑上。");
    foreach(var path in files){
     try{
-     var backup=Util.Read<Plan>(File.ReadAllText(path));var when=File.GetLastWriteTime(path);
+     var backup=Util.Read<Plan>(File.ReadAllText(path)).Upgrade();var when=File.GetLastWriteTime(path);
      list.Children.Add(MarginOf(Choice(when.ToString("yyyy-MM-dd   HH:mm:ss"),backup.Empty()?"原始订阅  ·  未添加规则":backup.Programs.Count+" 个应用    /    "+backup.Domains.Count+" 条域名    /    "+backup.Locals.Count+" 个本地出口",()=>Confirm("载入历史方案","将替换未应用的编辑。载入后先检查节点和应用路径，再点击应用规则。","载入方案",()=>{plan=backup;page=0;query="";filter="全部";Changed();}),false,"clock"),0,0,4,6));
     }catch{list.Children.Add(Para("无法读取 "+Path.GetFileName(path),12,skin.Red));}
    }

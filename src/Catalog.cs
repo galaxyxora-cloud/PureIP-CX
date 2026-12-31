@@ -148,24 +148,27 @@ namespace PureIP {
   }
   [DllImport("iphlpapi.dll")]
   static extern uint GetExtendedTcpTable([Out] byte[] data,ref int size,bool order,int family,int tableClass,uint reserved);
-  public static string ListenerOwner(int port){
+  public static int ListenerPid(int port,bool onlyLoopback=false){
    // AF_INET, TCP_TABLE_OWNER_PID_LISTENER; read the bound IPv4 address
    // and port, never guess ownership from just a process name.
    int size=0;byte[] data=null;var owners=new HashSet<int>();
    for(int i=0;i<4;i++){
     var status=GetExtendedTcpTable(data,ref size,false,2,3,0);
     if(status==122&&size>0&&size<16777216){data=new byte[size];continue;}
-    if(status!=0||data==null||data.Length<4)return "";
+    if(status!=0||data==null||data.Length<4)return 0;
     int count=BitConverter.ToInt32(data,0);
-    if(count>(data.Length-4)/24)return "";
+    if(count>(data.Length-4)/24)return 0;
     for(int row=0,k=4;row<count;row++,k+=24){
      int address=BitConverter.ToInt32(data,k+4);
-     if((address==0||address==0x0100007F)&&data[k+8]*256+data[k+9]==port)owners.Add(BitConverter.ToInt32(data,k+20));
+     if(data[k+8]*256+data[k+9]!=port)continue;
+     if(onlyLoopback&&address!=0x0100007F)return 0;
+     if(address==0||address==0x0100007F)owners.Add(BitConverter.ToInt32(data,k+20));
     }
     break;
    }
-   return owners.Count==1?ProcessPath(owners.Single()):"";
+   return owners.Count==1?owners.Single():0;
   }
+  public static string ListenerOwner(int port){int pid=ListenerPid(port);return pid>0?ProcessPath(pid):"";}
   public static List<string> Adapters(string device){
    return NetworkInterface.GetAllNetworkInterfaces().Where(n=>n.OperationalStatus==OperationalStatus.Up&&n.NetworkInterfaceType!=NetworkInterfaceType.Loopback&&!Util.Same(n.Name,device)&&!Regex.IsMatch(n.Name+" "+n.Description,@"(?i)\b(meta|mihomo|clash|loopback|filter|scheduler)\b|内核调试")&&(n.NetworkInterfaceType==NetworkInterfaceType.Ppp||n.NetworkInterfaceType==NetworkInterfaceType.Tunnel||(int)n.NetworkInterfaceType==53||Regex.IsMatch(n.Name+" "+n.Description,@"(?i)vpn|wireguard|wintun|zerotier|tailscale|anyconnect|fortinet|nordlynx|tap-windows|tunnel|虚拟专用"))&&n.GetIPProperties().UnicastAddresses.Count>0)
      .Select(n=>n.Name).Distinct().ToList();

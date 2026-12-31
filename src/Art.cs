@@ -46,6 +46,7 @@ namespace PureIP {
  }
  internal static class Art {
   static readonly Dictionary<string,string> Icons=new Dictionary<string,string>{
+   {"terminal","M4 4 H20 Q22 4 22 6 V18 Q22 20 20 20 H4 Q2 20 2 18 V6 Q2 4 4 4Z M6 9 L9 12 L6 15 M12 15 H17"},
    {"settings","M10 2 H14 L14.5 4.5 L17 5.8 L19.5 5 L22 9 L20 11 V13 L22 15 L19.5 19 L17 18.2 L14.5 19.5 L14 22 H10 L9.5 19.5 L7 18.2 L4.5 19 L2 15 L4 13 V11 L2 9 L4.5 5 L7 5.8 L9.5 4.5Z M8.5 12 A3.5 3.5 0 1 1 15.5 12 A3.5 3.5 0 1 1 8.5 12"},
    {"direct","M5 5 V11 Q5 15 9 15 H20 M15 10 L20 15 L15 20"},
    {"pin","M20 10 C20 15 12 22 12 22 C12 22 4 15 4 10 A8 8 0 1 1 20 10Z M9 10 A3 3 0 1 0 15 10 A3 3 0 1 0 9 10"},

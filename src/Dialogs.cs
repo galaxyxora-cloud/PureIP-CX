@@ -82,9 +82,9 @@ namespace PureIP {
     action.ToolTip="未收到预期响应，请检查订阅或尝试其他线路。";
    });
   }
-  internal void ChooseRoute(string key,Action<string> picked,bool inherit,bool domain,Action back=null){
+  internal void ChooseRoute(string key,Action<string> picked,bool inherit,bool domain,Action back=null,bool site=false){
    bool pinOnly=key=="fixed:";
-   int tab=key.StartsWith("local:")?3:key.StartsWith("fixed:")?2:key.StartsWith("node:")?(engine.Exits.ContainsKey(key.Substring(5))&&engine.Exits[key.Substring(5)].IsGroup?1:2):0;
+   int tab=key.StartsWith("local:")?3:key.StartsWith("fixed:")||key=="choose"?2:key.StartsWith("node:")?(engine.Exits.ContainsKey(key.Substring(5))&&engine.Exits[key.Substring(5)].IsGroup?1:2):0;
    var view=Rows(47,49,-1);view.Height=Math.Min(418,Math.Max(290,ActualHeight-250));
    var list=new StackPanel();var scroll=Scroll(list);Put(view,scroll,0,2);
    string text="";
@@ -109,7 +109,7 @@ namespace PureIP {
     if(tab==0){
      if(inherit)add("default","使用默认线路",Resolved("default"),"layers");
      add("follow","跟随 Clash",Resolved("follow"),"link");
-     if(domain){add("direct","直接连接","此域名不使用代理","arrow");add("reject","拦截","拒绝此域名的连接","shield");add("dns","仅设置 DNS","继续使用原分流规则","globe");}
+     if(domain){add("direct","直接连接","此域名不使用代理","arrow");add("reject","拦截","拒绝此域名的连接","shield");if(!site)add("dns","仅设置 DNS","继续使用原分流规则","globe");}
     }
     if(tab==1||tab==2||tab==0&&text!=""){
      foreach(var e in engine.Exits.Values.Where(a=>a.Selectable()&&(tab==0||a.IsGroup==(tab==1))).OrderByDescending(x=>x.IsGroup).ThenBy(x=>x.Name)){
@@ -141,8 +141,8 @@ namespace PureIP {
    pane.Children.Add(Choice(session.Profile.Title,ScopeText()+"  ·  "+copy.Programs.Count+" 个应用  ·  "+copy.Domains.Count+" 条域名",()=>{CloseDialog();page=4;Draw();},false,"code"));
    pane.Children.Add(MarginOf(Para("将备份当前方案，并向此订阅的独立扩展脚本写入 "+layer.Rules.Count+" 条规则。保留原有分流规则，热加载后新建连接生效。",14,skin.Ink),0,12));
    foreach(var a in copy.Programs.Take(8)){
-    string via=a.Mode=="direct"?"直接连接":copy.Friendly(a.Target);
-    pane.Children.Add(MarginOf(Para(a.Name+"   ·   "+ModeName(a.Mode)+"   ·   "+via+(a.Helpers.Count==0?"":"   ·   "+a.Helpers.Count+" 个助手"),12.5,skin.Ink),0,6));
+    string via=a.Mode=="direct"?"直接连接":a.Mode=="rules"?copy.SitesSummary(a):copy.Friendly(a.Target);
+    pane.Children.Add(MarginOf(Para(a.Name+"   ·   "+ModeName(a.Mode)+"   ·   "+via+(a.Helpers.Count==0?"":"   ·   "+a.Helpers.Count+" 个助手")+(a.TerminalPort==0?"":"   ·   终端 "+a.TerminalPort),12.5,skin.Ink),0,6));
    }
    if(copy.Programs.Count>8)pane.Children.Add(MarginOf(Para("另有 "+(copy.Programs.Count-8)+" 个应用，完整列表见应用分流。",12),0,6));
    var names=layer.Rules.Select(r=>r.Substring(r.LastIndexOf(',')+1)).Where(Engine.Usable).Distinct().ToArray();
@@ -153,7 +153,8 @@ namespace PureIP {
    if(names.Any(n=>new[]{"DIRECT","REJECT","REJECT-DROP"}.Contains(engine.Leaf(n))))pane.Children.Add(MarginOf(Para("所选策略组当前指向直连或拒绝。请确认这符合预期，再继续。",13,skin.Warm),0,8));
    if(copy.Empty())pane.Children.Add(MarginOf(Para("将撤除配置器增量并还原原始脚本。",13,skin.Warm),0,10));
    if(copy.Scope!="keep"||copy.Domains.Count>0)pane.Children.Add(MarginOf(Para("此方案包含全局或域名规则，会改变未选应用的匹配结果。",13,skin.Warm),0,10));
-   if(!engine.Tun)pane.Children.Add(MarginOf(Para("TUN 未开启。只有主动使用 Clash 代理的应用连接才能受控。",13,skin.Warm),0,10));
+   if(layer.Listeners.Count>0)pane.Children.Add(MarginOf(Para("将由 Clash 在 127.0.0.1 启用 "+layer.Listeners.Count+" 个专属 HTTP 端口。本机其他进程也可使用，关闭应用的专属终端选项并应用即可移除。",13,skin.Warm),0,10));
+   if(!engine.Tun)pane.Children.Add(MarginOf(Para("TUN 未开启。只有使用 Clash 代理的连接才能受控，命令行可从「终端代理」进入。",13,skin.Warm),0,10));
    pane.Children.Add(MarginOf(Para("不清空现有连接。正在传输的请求仍可能保留旧线路，必要时在应用中重新连接。",12),0,10));
    var target=session;
    Action save=()=>{
@@ -164,7 +165,7 @@ namespace PureIP {
     },err=>{busy=applying=false;layout.IsEnabled=true;Footer();Notify(Util.Message(err));});
    };
    bool needsReview=testMode||copy.Scope!="keep"||copy.Domains.Count>0||!engine.Tun||session.Existing==null||copy.Empty()||names.Any(n=>new[]{"DIRECT","REJECT","REJECT-DROP"}.Contains(engine.Leaf(n)));
-   if(needsReview)Dialog("应用到当前订阅",pane,null,Btn("备份并应用",save,"check",true),504);
+   if(needsReview||layer.Listeners.Count>0||copy.Programs.Any(a=>a.Mode=="rules"))Dialog("应用到当前订阅",pane,null,Btn("备份并应用",save,"check",true),534);
    else save();
   }
  }

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Reflection;
@@ -6,15 +7,24 @@ using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 
 namespace PureIP {
- // No shell association changes. The user explicitly creates this shortcut.
- // Only replace an intact file previously written for this exact executable.
+ // A shortcut must match our recorded file AND this installation. A correct
+ // fingerprint alone says nothing about the icon Explorer is currently using.
  internal static class ThemeLink {
+  internal enum Status { Missing,Foreign,Pending,Current,Unavailable }
   const string FileName="纯净ip配置器 · CX.lnk";
+  const string Collision="有同名快捷方式属于其他安装或已被修改，已保留原文件。";
+  static readonly Dictionary<int,byte[]> icons=new Dictionary<int,byte[]>();
   static string Mark{get{return Path.Combine(Util.Root,"desktop-link.txt");}}
+  static string Exe{get{return Assembly.GetExecutingAssembly().Location;}}
+  static string Folder{get{return Path.Combine(Util.Root,"Icons");}}
   internal static string Desktop{get{return Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);}}
+  static byte[] Image(int theme){
+   byte[] bytes;if(!icons.TryGetValue(theme,out bytes))icons[theme]=bytes=Brand.Ico(theme);
+   return bytes;
+  }
   static string Fingerprint(string file){
    using(var h=SHA256.Create())using(var stream=File.OpenRead(file)){
-    return Util.Hash(Assembly.GetExecutingAssembly().Location)+"|"+BitConverter.ToString(h.ComputeHash(stream));
+    return Util.Hash(Exe)+"|"+BitConverter.ToString(h.ComputeHash(stream));
    }
   }
   internal static bool Owned(string desktop){
@@ -22,49 +32,101 @@ namespace PureIP {
     if(!File.Exists(Mark)||String.IsNullOrEmpty(desktop))return false;
     var file=new FileInfo(Path.Combine(desktop,FileName));
     return file.Exists&&file.Length<1048576&&(file.Attributes&FileAttributes.ReparsePoint)==0&&
-     File.ReadAllText(Mark)==Fingerprint(file.FullName);
+     new FileInfo(Mark).Length<1024&&File.ReadAllLines(Mark).Contains(Fingerprint(file.FullName));
    }catch{return false;}
   }
-  static void Set(object link,string name,string value){
-   link.GetType().InvokeMember(name,BindingFlags.SetProperty,null,link,new object[]{value});
-  }
-  internal static void Create(string desktop,int theme){
-   Util.Require(!String.IsNullOrEmpty(desktop)&&Directory.Exists(desktop),"未找到桌面文件夹。");
-   string dest=Path.Combine(desktop,FileName),exe=Assembly.GetExecutingAssembly().Location;
-   bool replacing=File.Exists(dest);
-   const string collision="桌面有同名或已修改的快捷方式，已保留原文件。";
-   Util.Require(!replacing||Owned(desktop),collision);
-   string folder=Path.Combine(Util.Root,"Icons");
-   Directory.CreateDirectory(folder);
-   Util.Require((File.GetAttributes(folder)&FileAttributes.ReparsePoint)==0,"无法使用链接目录保存主题图标。");
-   string icon=Path.Combine(folder,"CX-"+theme+".ico");
-   var data=Brand.Ico(theme);
-   if(!File.Exists(icon)){
-    using(var f=new FileStream(icon,FileMode.CreateNew,FileAccess.Write,FileShare.None))f.Write(data,0,data.Length);
-   }else{
-    var info=new FileInfo(icon);
-    Util.Require((info.Attributes&FileAttributes.ReparsePoint)==0&&info.Length==data.Length&&File.ReadAllBytes(icon).SequenceEqual(data),"现有图标文件已被修改，已停止更新快捷方式。");
-   }
-   var temp=Path.Combine(desktop,"CX-"+Guid.NewGuid().ToString("N")+".lnk");
+  static void WithLink(string path,Action<object> action){
    object shell=null,link=null;
    try{
     var type=Type.GetTypeFromProgID("WScript.Shell");
     Util.Require(type!=null,"本机没有可用的 Windows 快捷方式组件。");
     shell=Activator.CreateInstance(type);
-    link=type.InvokeMember("CreateShortcut",BindingFlags.InvokeMethod,null,shell,new object[]{temp});
-    Set(link,"TargetPath",exe);Set(link,"WorkingDirectory",Path.GetDirectoryName(exe));
-    Set(link,"Description","纯净ip配置器 · CX");Set(link,"IconLocation",icon+",0");
-    link.GetType().InvokeMember("Save",BindingFlags.InvokeMethod,null,link,null);
-    string stamp=Fingerprint(temp);
-    if(replacing){Util.Require(Owned(desktop),collision);File.Replace(temp,dest,null);}
-    else File.Move(temp,dest);
-    Util.Atomic(Mark,stamp);
-    SHChangeNotify(replacing?0x2000:2,5,dest,IntPtr.Zero);
+    link=type.InvokeMember("CreateShortcut",BindingFlags.InvokeMethod,null,shell,new object[]{path});
+    action(link);
    }finally{
     if(link!=null)Marshal.FinalReleaseComObject(link);
     if(shell!=null)Marshal.FinalReleaseComObject(shell);
-    if(File.Exists(temp))File.Delete(temp);
    }
+  }
+  static void Set(object link,string name,string value){
+   link.GetType().InvokeMember(name,BindingFlags.SetProperty,null,link,new object[]{value});
+  }
+  static string Get(object link,string name){
+   return Convert.ToString(link.GetType().InvokeMember(name,BindingFlags.GetProperty,null,link,null));
+  }
+  internal static string ReadIcon(string file){
+   string icon="";
+   WithLink(file,link=>{
+    Util.Require(Util.Same(Get(link,"TargetPath"),Exe)&&Get(link,"Arguments")=="",Collision);
+    string value=Get(link,"IconLocation");
+    int comma=value.LastIndexOf(',');
+    if(comma>0&&value.Substring(comma+1).Trim()=="0")icon=value.Substring(0,comma).Trim().Trim('"');
+   });
+   return icon;
+  }
+  static bool SameIcon(string file,byte[] data){
+   if(!Util.Same(Path.GetDirectoryName(file),Folder)||!Directory.Exists(Folder)||(File.GetAttributes(Folder)&FileAttributes.ReparsePoint)!=0)return false;
+   var info=new FileInfo(file);
+   return info.Exists&&(info.Attributes&FileAttributes.ReparsePoint)==0&&info.Length==data.Length&&File.ReadAllBytes(file).SequenceEqual(data);
+  }
+  internal static Status Inspect(string desktop,int theme){
+   try{
+    if(String.IsNullOrEmpty(desktop)||!Directory.Exists(desktop))return Status.Unavailable;
+    string path=Path.Combine(desktop,FileName);
+    if(!File.Exists(path))return Status.Missing;
+    if(!Owned(desktop))return Status.Foreign;
+    var file=ReadIcon(path);
+    return file!=""&&SameIcon(file,Image(theme))?Status.Current:Status.Pending;
+   }catch{return Status.Unavailable;}
+  }
+  static string IconFile(int theme,string skip){
+   Directory.CreateDirectory(Folder);
+   Util.Require((File.GetAttributes(Folder)&FileAttributes.ReparsePoint)==0,"无法使用链接目录保存主题图标。");
+   var data=Image(theme);
+   string suffix;
+   using(var h=SHA256.Create())suffix=BitConverter.ToString(h.ComputeHash(data),0,6).Replace("-","");
+   // Use a fresh path after artwork changes, and alternate paths on a manual
+   // refresh. Do not flush the machine-wide icon cache or overwrite edited ICOs.
+   for(int i=0;i<4;i++){
+    string path=Path.Combine(Folder,"CX-"+theme+"-"+suffix+(i==0?"":"-"+i)+".ico");
+    if(Util.Same(path,skip))continue;
+    if(!File.Exists(path)){
+     using(var f=new FileStream(path,FileMode.CreateNew,FileAccess.Write,FileShare.None)){f.Write(data,0,data.Length);f.Flush(true);}
+    }
+    if(SameIcon(path,data))return path;
+   }
+   throw new InvalidOperationException("主题图标文件已被修改，未覆盖原图标。");
+  }
+  internal static void Create(string desktop,int theme,bool refresh=false){
+   Util.Require(!String.IsNullOrEmpty(desktop)&&Directory.Exists(desktop),"未找到桌面文件夹。");
+   string dest=Path.Combine(desktop,FileName);
+   bool replacing=File.Exists(dest);
+   Util.Require(!replacing||Owned(desktop),Collision);
+   string prior=replacing?Fingerprint(dest):"";
+   string oldIcon=replacing?ReadIcon(dest):"";
+   string icon=IconFile(theme,refresh?oldIcon:"");
+   var temp=Path.Combine(desktop,"CX-"+Guid.NewGuid().ToString("N")+".lnk");
+   try{
+    WithLink(temp,link=>{
+     Set(link,"TargetPath",Exe);Set(link,"WorkingDirectory",Path.GetDirectoryName(Exe));
+     Set(link,"Description","纯净ip配置器 · CX");Set(link,"IconLocation",icon+",0");
+     link.GetType().InvokeMember("Save",BindingFlags.InvokeMethod,null,link,null);
+    });
+    Util.Require(Util.Same(ReadIcon(temp),icon),"Windows 未保存正确的图标路径，已保留原快捷方式。");
+    string stamp=Fingerprint(temp);
+    // Stage the two exact allowed fingerprints before publishing the .lnk.
+    // A failed mark write cannot orphan the user's existing shortcut.
+    Util.Atomic(Mark,replacing?prior+"\n"+stamp:stamp);
+    if(replacing){
+     Util.Require(Owned(desktop)&&Fingerprint(dest)==prior,Collision);
+     File.Replace(temp,dest,null);
+    }else File.Move(temp,dest);
+    if(replacing)try{Util.Atomic(Mark,stamp);}catch(IOException){}catch(UnauthorizedAccessException){}
+    const uint pathAndFlushNowait=0x0005|0x2000;
+    SHChangeNotify(replacing?0x2000:2,pathAndFlushNowait,dest,IntPtr.Zero);
+    SHChangeNotify(0x1000,pathAndFlushNowait,desktop,IntPtr.Zero);
+    Util.Require(Inspect(desktop,theme)==Status.Current,"快捷方式已写入，但无法核实图标。请在设置中重试。");
+   }finally{if(File.Exists(temp))File.Delete(temp);}
   }
   [DllImport("shell32.dll",CharSet=CharSet.Unicode)]static extern void SHChangeNotify(int evt,uint flags,string file,IntPtr extra);
  }

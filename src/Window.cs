@@ -19,7 +19,8 @@ namespace PureIP {
  internal static class Program {
   [DllImport("user32.dll")]static extern bool SetForegroundWindow(IntPtr h);
   [DllImport("user32.dll")]static extern bool ShowWindowAsync(IntPtr h,int cmd);
-  [STAThread]static void Main(){
+  [STAThread]static void Main(string[] args){
+   if(args.Length>0&&(args[0]=="--terminal"||args[0]=="--run")){Environment.ExitCode=Terminal.Execute(args);return;}
    AppContext.SetSwitch("Switch.System.Windows.DoNotScaleForDpiChanges",false);
 #if SOFTWARE
    RenderOptions.ProcessRenderMode=System.Windows.Interop.RenderMode.SoftwareOnly;
@@ -47,11 +48,12 @@ namespace PureIP {
   internal Plan plan=new Plan();
   internal List<ProgramRule> inventory=new List<ProgramRule>();
   internal Skin skin;
-  internal string problem="",status="",baseline="",filter="全部",query="";
+  internal string problem="",baseline="",filter="全部",query="";
   internal int page=0;
   internal bool busy,loaded,offline,applying;
   bool closing;
   readonly bool testMode;
+  internal string previewDesktop="";
   internal HashSet<string> running=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
   internal HashSet<string> foreground=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
   internal bool initialPreset;
@@ -88,7 +90,7 @@ namespace PureIP {
     if(oldPage==page&&page==0&&changed&&query==""&&!(Keyboard.FocusedElement is TextBox))Draw();
     else if(page==0&&changed)FilterRows();
     else if((page==3&&oldPage==3)||(page==1&&changed))Draw();
-   },err=>{refreshing=false;status=Util.Message(err);Footer();});
+   },err=>{refreshing=false;if(!busy&&dialog==null)Flash(Util.Message(err),true);});
   }
   Grid root,layout,main,body,foot,header,dialog;
   internal static string[] Titles={"应用分流","节点与链路","域名与 DNS","连接检查","YAML 预览","历史备份"};
@@ -175,7 +177,19 @@ namespace PureIP {
   internal string initialPlan="";
   bool Edited(){return Dirty()&&Util.J(plan)!=initialPlan;}
   internal bool Dirty(){return baseline!=""&&Util.J(plan)!=baseline;}
-  internal void Changed(){status=Dirty()?"有尚未应用的更改":"已与当前订阅同步";Draw();}
+  internal void Changed(){DropPresets();Draw();}
+  Border notice;
+  void Flash(string text,bool warning=false){
+   if(notice!=null)root.Children.Remove(notice);
+   var panel=Stack(true,Art.Glyph(warning?"info":"check",warning?skin.Warm:skin.Good,18),MarginOf(Para(text,13,skin.Ink),8));
+   panel.MaxWidth=445;
+   var item=Box(panel,skin.Surface,12,skin.Edge);item.Padding=Space(16,9,16,9);
+   item.VerticalAlignment=VerticalAlignment.Bottom;item.HorizontalAlignment=HorizontalAlignment.Center;
+   item.Margin=Space(0,0,0,Edited()?91:28);item.IsHitTestVisible=false;
+   var host=root;notice=Put(host,item);
+   var timeout=new DispatcherTimer{Interval=TimeSpan.FromSeconds(warning?5:3)};
+   timeout.Tick+=(s,e)=>{timeout.Stop();host.Children.Remove(item);if(notice==item)notice=null;};timeout.Start();
+  }
   void BackgroundJob<T>(Func<T> work,Action<T> done,Action<Exception> fail){
    Task.Run(work).ContinueWith(t=>{
     var err=t.Exception;
@@ -206,9 +220,8 @@ namespace PureIP {
      plan=installed!=null?Util.Clone(installed.Plan):restored?new Plan():result.initial;
      baseline=Util.J(installed==null?new Plan():installed.Plan);
      initialPlan=Util.J(plan);initialPreset=installed==null&&!restored;
-     status=applied?"配置已核验，已保存到当前订阅":installed!=null||restored?"已与当前订阅同步":"初始方案  ·  应用后生效";
     }
-    Draw();
+    Draw();if(applied&&!offline)Flash("已保存并核验规则，新连接生效。");
    },ex=>{busy=false;offline=true;problem=Util.Message(ex);Draw();});
   }
   internal void Draw(){
@@ -286,6 +299,7 @@ namespace PureIP {
   }
   internal void Settings(){
    var view=Stack(false);
+   string desktop=testMode?previewDesktop:ThemeLink.Desktop;
    var title=Cols(50,-1);Put(title,new Image{Source=Art.Logo(skin.Id),Height=39,Width=39});
    Put(title,MarginOf(Stack(false,Txt("纯净ip配置器",15,skin.Ink,true),Txt("CHENGXU   /   CX    "+ProductVersion.Value,11.5,skin.Sub)),9),1);
    view.Children.Add(title);view.Children.Add(Label("外观"));
@@ -293,29 +307,32 @@ namespace PureIP {
    for(int i=0;i<4;i++){
     int index=i;var chip=new Image{Source=Art.Logo(i),Width=23,Height=23};
     var item=ButtonOf(Stack(true,chip,MarginOf(Txt(Skin.Names[i],12.5,i==skin.Id?skin.Accent:skin.Ink,true),6)),()=>{
-      if(index==skin.Id)return;
-      Util.Atomic(ThemeFile,index.ToString());skin=new Skin(index);Draw();Settings();
-      if(!testMode&&ThemeLink.Owned(ThemeLink.Desktop)){
-       try{ThemeLink.Create(ThemeLink.Desktop,index);}catch{Notify("已切换窗口主题。桌面快捷方式未能同步，请检查文件是否可写。");}
-      }
+      bool same=skin.Id==index;
+      if(!same){Util.Atomic(ThemeFile,index.ToString());skin=new Skin(index);}
+      bool failed=false;
+      if(ThemeLink.Owned(desktop))try{ThemeLink.Create(desktop,index,same);}catch{failed=true;}
+      Draw();Settings();
+      if(failed)Notify("已保存窗口主题，桌面图标未能同步。请检查文件是否可写，再点「修复图标」。");
      },i==skin.Id?skin.Soft:skin.Field,39);
     item.BorderThickness=new Thickness(1);item.BorderBrush=i==skin.Id?skin.Accent:skin.Edge;item.Padding=new Thickness(3);
     AutomationProperties.SetName(item,Skin.Names[i]);Put(colors,MarginOf(item,0,0,5),i);
    }
    view.Children.Add(colors);
    var shortcut=Cols(-1,0);
-   Put(shortcut,Txt("CX 窗口图标随主题变色",12.5,skin.Sub));
-   bool owns=!testMode&&ThemeLink.Owned(ThemeLink.Desktop);
-   if(owns)Put(shortcut,Txt("桌面图标已同步",12.5,skin.Good,true),1);
-   else Put(shortcut,Btn("创建桌面快捷方式",()=>{
-    Util.Require(!testMode,"预览模式不会更改桌面。");ThemeLink.Create(ThemeLink.Desktop,skin.Id);Settings();
-   },"laptop",false,32),1);
+   var state=testMode&&desktop==""?ThemeLink.Status.Missing:ThemeLink.Inspect(desktop,skin.Id);
+   bool current=state==ThemeLink.Status.Current,missing=state==ThemeLink.Status.Missing;
+   string label=current?"桌面图标已同步 · "+Skin.Names[skin.Id]:missing?"让桌面快捷方式跟随主题":state==ThemeLink.Status.Pending?"桌面图标与当前主题不一致":state==ThemeLink.Status.Foreign?"同名快捷方式属于其他安装或已修改。请从桌面快捷方式打开对应版本后调整。":"暂时无法读取桌面快捷方式。";
+   Put(shortcut,MarginOf(Para(label,12.5,current?skin.Good:missing?skin.Sub:skin.Warm),0,0,9));
+   if(state==ThemeLink.Status.Foreign||state==ThemeLink.Status.Unavailable)Put(shortcut,Btn("重新检查",Settings,"refresh",false,32),1);
+   else Put(shortcut,Btn(current?"刷新图标":missing?"创建桌面快捷方式":"修复图标",()=>{
+    Util.Require(!testMode||desktop!="","预览模式不会更改桌面。");ThemeLink.Create(desktop,skin.Id,true);Settings();
+   },current?"refresh":"laptop",false,32),1);
    view.Children.Add(MarginOf(shortcut,0,10));view.Children.Add(Label("未配置应用的默认行为"));
    view.Children.Add(Choice(ScopeText(),plan.Scope=="keep"?"沿用 Clash 原有规则":"此设置会改变未单独配置的应用",Scope,false,"filter"));
    view.Children.Add(Label("本机数据目录"));
    view.Children.Add(Para(Util.Root,13,skin.Ink));
-   view.Children.Add(MarginOf(Para("仅在打开和刷新时读取连接。主动测速会访问 Google，查询出口 IP 会访问 Cloudflare。",12),0,8));
-   Dialog("设置与外观",view,null,Btn("完成",CloseDialog,null,true),500);
+   view.Children.Add(MarginOf(Para("主动测速会访问 Google。仅查 IP 使用 Cloudflare，纯净度检测使用 ipnet.coffee。不会自动发起检测。",12),0,8));
+   Dialog("设置与外观",view,null,Btn("完成",CloseDialog,null,true),544);
   }
   void Footer(){
    if(foot==null)return;foot.Children.Clear();foot.Margin=new Thickness(0);
