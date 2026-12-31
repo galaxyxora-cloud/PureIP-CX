@@ -119,55 +119,56 @@ namespace PureIP {
    tcp.Client.SetSocketOption(ipv6?SocketOptionLevel.IPv6:SocketOptionLevel.IP,(SocketOptionName)31,ipv6?nic.Index:IPAddress.HostToNetworkOrder(nic.Index));
    tcp.Client.Bind(new IPEndPoint(nic.Address,0));
   }
-  static IPAddress ResolveHost(string host,AddressFamily family){
-   var pending=Dns.BeginGetHostAddresses(host,null,null);
-   using(var wait=pending.AsyncWaitHandle){if(!wait.WaitOne(6000))throw new TimeoutException();}
-   foreach(var ip in Dns.EndGetHostAddresses(pending).Where(a=>a.AddressFamily==family)){
-    try{Reading.From(ip.ToString(),"");return ip;}catch(InvalidOperationException){}
-   }
-   throw new InvalidOperationException("系统 DNS 未返回与网卡匹配的公网地址。请检查 IPv4 / IPv6 和 Fake-IP 设置。");
-  }
-  // The standalone path never opens a Clash profile, starts a core, changes
-  // routing policy, or retries through a different network on failure.
+  // The direct local-VPN path never calls the Windows resolver. The public
+  // IP reading is taken from the same authenticated channel as DNS.
   internal static Reading VerifyLocal(Engine engine,LocalRoute local,bool quality){
-   var source=Catalog.VerifyLocal(local,engine);
-   string host=Host(quality);
-   if(!source.IsAdapter)LocalProxy.Check(local,source.Pid);
-   var ip=source.IsAdapter?ResolveHost(host,source.Address.AddressFamily):null;
-   using(var tcp=source.IsAdapter?new TcpClient(ip.AddressFamily):LocalProxy.Open(local.Port,source.Pid,10000,local.IPv6))
-   using(var abort=new Timer(_=>{try{tcp.Close();}catch{}},null,16500,Timeout.Infinite)){
-    tcp.ReceiveTimeout=10000;tcp.SendTimeout=5000;
-    if(source.IsAdapter){BindInterface(tcp,source);tcp.Connect(ip,443);}
-    using(var stream=tcp.GetStream()){
-     if(!source.IsAdapter)LocalProxy.Tunnel(stream,local.Kind,host,443);
-     using(var tls=new SslStream(stream,false)){
-      tls.AuthenticateAsClient(host,null,SslProtocols.Tls12,false);
-      var result=Fetch(tls,quality);
-      var after=Catalog.VerifyLocal(local,engine);
-      Util.Require(after.Binding==source.Binding&&after.Pid==source.Pid&&after.Index==source.Index&&
-       (!source.IsAdapter||source.Address.Equals(after.Address)&&source.Address.Equals(((IPEndPoint)tcp.Client.LocalEndPoint).Address)),
-       "检测期间本机出口变化，结果已丢弃。");
-      return result;
-     }
+   return Inspect(new VerifiedPath(local,engine),quality);
+  }
+  static Reading Inspect(VerifiedPath path,bool quality){
+   using(path){
+    path.Prove();
+    if(!quality)return path.Witness;
+    using(var tcp=path.Dial(Host(true),443))
+    using(var abort=new Timer(_=>{try{tcp.Close();}catch{}},null,16500,Timeout.Infinite))
+    using(var tls=new SslStream(tcp.GetStream(),false)){
+     tls.AuthenticateAsClient(Host(true),null,SslProtocols.Tls12,false);
+      path.CheckChain(tcp);
+     var result=Fetch(tls,true);
+     path.Check();
+     Util.Require(Util.Same(path.Witness.Ip,result.Ip),"评分服务和加密 DNS 看到的出口不一致。为避免混用线路，未采用此评分。");
+     return result;
     }
    }
   }
   static Reading Trace(int port,string auth,Control test,string expected,bool quality){
-   string host=Host(quality);
-   using(var tcp=new TcpClient(AddressFamily.InterNetwork)){
-    tcp.ReceiveTimeout=10000;tcp.SendTimeout=5000;tcp.Connect(IPAddress.Loopback,port);
-    using(var abort=new Timer(_=>{try{tcp.Close();}catch{}},null,16500,Timeout.Infinite))
-    using(var net=tcp.GetStream()){
-     Connect(net,host,auth);
-     using(var tls=new SslStream(net,false)){
-      tls.AuthenticateAsClient(host,null,SslProtocols.Tls12,false);
-      Match(test,((IPEndPoint)tcp.Client.LocalEndPoint).Port,expected);
-      return Fetch(tls,quality);
-     }
-    }
+   return Inspect(new VerifiedPath(port,auth,test,expected),quality);
+  }
+  // A temporary core must not try to resolve even its own proxy hostname on
+  // the host network. Supply a verified hosts entry and deny other lookups.
+  internal static string ServerName(string outbound){
+   string server;
+   if(outbound.StartsWith("- {"))server=Util.Read<Map>(outbound.Substring(2)).S("server");
+   else{
+    var values=Regex.Matches(outbound,@"(?m)^(?:- |  )server: +([^\r\n]+)");
+    Util.Require(values.Count==1,"无法确定节点服务器，已停止检测。");
+    server=Unquote(values[0].Groups[1].Value);
+   }
+   IPAddress ip;
+   if(IPAddress.TryParse(server,out ip)&&!server.Contains("%"))return "";
+   return Util.Domain(server);
+  }
+  static string Bootstrap(string outbound,Engine current){
+   string name=ServerName(outbound);
+   if(name=="")return "";
+   var proxy=new LocalRoute{Kind="http",Port=Terminal.Shared(current)};
+   using(var path=new VerifiedPath(proxy)){
+    Util.Require(current.ServerPid>4&&path.Source.Pid==current.ServerPid,"无法核对现有代理，已停止解析节点地址。");
+    path.Prove();
+    var ip=path.Resolve(name);
+    return "hosts:\n  "+Layer.Quote(name)+": "+Layer.Quote(ip.ToString())+"\n";
    }
   }
-  public static Reading Run(string outbound,string name,string binary,Func<int,string,Control,string,Reading> check){
+  public static Reading Run(string outbound,string name,string binary,Func<int,string,Control,string,Reading> check,string hosts=""){
    int port=0;
    string pipe=@"\\.\pipe\verge-mihomo-production-"+Guid.NewGuid().ToString("N")+Util.Id();
    string auth="cx:"+Guid.NewGuid().ToString("N");
@@ -188,7 +189,8 @@ namespace PureIP {
     // Allocate after launch so the child cannot inherit the reserved socket.
     var hold=new TcpListener(IPAddress.Loopback,0);
     try{hold.Start();port=((IPEndPoint)hold.LocalEndpoint).Port;}finally{hold.Stop();}
-    string live=common+"mixed-port: "+port+"\nauthentication:\n- "+Layer.Quote(auth)+"\nproxies:\n"+outbound+"rules:\n- "+Layer.Quote("MATCH,"+name)+"\n";
+    const string dns="dns:\n  enable: true\n  use-hosts: true\n  use-system-hosts: false\n  nameserver:\n  - 'https://1.1.1.1/dns-query#REJECT'\n  proxy-server-nameserver:\n  - 'https://1.1.1.1/dns-query#REJECT'\n";
+    string live=common+hosts+dns+"mixed-port: "+port+"\nauthentication:\n- "+Layer.Quote(auth)+"\nproxies:\n"+outbound+"rules:\n- "+Layer.Quote("MATCH,"+name)+"\n";
     api.StartIsolated(live,pipe);
     var cfg=api.Call("/configs");
     for(int i=0;i<10&&(cfg.N("mixed-port")!=port||Catalog.ListenerPid(port,true)!=child.Id);i++){Thread.Sleep(110);cfg=api.Call("/configs");}
@@ -217,14 +219,15 @@ namespace PureIP {
    var resolved=key=="default"?plan.Default:key;
    Func<Engine,string> leaf=e=>e.Resolve(resolved);
    Util.Require(leaf(now)==expected,"节点已变动，请按 F5 更新后重试。");
-   string outbound,name;
+   Reading result;
    if(expected.StartsWith("local:")){
-    LocalRoute l=plan.Locals.First(x=>x.Key()==expected);Catalog.Test(l,now,false);outbound="- "+Util.J(l.Definition())+"\n";name=l.Alias();
+    var local=plan.Locals.First(x=>x.Key()==expected);
+    result=VerifyLocal(now,local,quality);
    }else{
     Util.Require(now.Exits.ContainsKey(expected)&&!now.Exits[expected].IsGroup,"当前没有单一出口。");
-    outbound=Selected(yaml,expected);name=expected;
+    string outbound=Selected(yaml,expected);
+    result=Run(outbound,expected,Core(),(port,auth,test,target)=>Trace(port,auth,test,target,quality),Bootstrap(outbound,now));
    }
-   var result=Run(outbound,name,Core(),(port,auth,test,target)=>Trace(port,auth,test,target,quality));
    current.Profile.Check();
    Util.Require(leaf(api.Inspect(false))==expected&&Util.Hash(Profile.Text(current.Profile.Config))==current.ConfigHash,"检测期间线路已切换，结果已作废。");
    return result;

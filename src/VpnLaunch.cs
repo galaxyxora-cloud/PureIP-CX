@@ -10,7 +10,7 @@ namespace PureIP {
  internal partial class MainWindow {
   void PickLaunch(LocalRoute route){
    var box=Rows(64,48,-1);box.Height=Math.Min(428,Math.Max(255,Height-225));
-   Put(box,Para("通过「"+route.Name+"」启动新进程。请先退出应用的已有实例。应用需要支持代理环境变量或浏览器代理参数。",13));
+   Put(box,Para("通过「"+route.Name+"」启动新进程。先退出原有实例。应用需要支持代理环境变量或浏览器代理参数。",13));
    var list=Stack(false);list.VerticalAlignment=VerticalAlignment.Top;var scroll=Scroll(list);Put(box,scroll,0,2);
    Action<string> render=filter=>{
     list.Children.Clear();var query=filter.Trim();
@@ -35,20 +35,15 @@ namespace PureIP {
   }
   void ConfirmLaunch(LocalRoute route,string path){
    path=Catalog.LaunchPath(path);
-   var start=Terminal.ForProgram(route,path);
+   Util.Require(!Catalog.Blocked(path)&&VpnDiscovery.Client(path)==""&&route.Binding!=VpnDiscovery.Identity("exe",path),"请勿通过本机代理启动系统服务或代理客户端。");
    var pane=Stack(false,Txt(Path.GetFileName(path),15,skin.Ink,true),MarginOf(Para(path,12.5),0,5));
    pane.Children.Add(Label("本次启动使用"));
-   pane.Children.Add(Para(route.Name+"  ·  "+LocalProxy.UriFor(route),13,skin.Accent));
-   pane.Children.Add(MarginOf(Para(start.Arguments.Length>0?"将为浏览器传入代理启动参数。已运行的实例可能忽略此参数，请先完全退出。":"启动时会设置代理环境变量。忽略代理变量的应用仍可能直接联网，本功能无法强制接管流量。",13,skin.Warm),0,12));
+   pane.Children.Add(Para(route.Name+"  ·  "+LocalDescription(route),13,skin.Accent));
+   pane.Children.Add(MarginOf(Para(DnsNotice,13),0,11));
+   pane.Children.Add(MarginOf(Para(Terminal.Browser(path)?"将为浏览器传入代理启动参数。已运行的实例可能忽略此参数，请先完全退出。":"启动时会设置代理环境变量。忽略代理变量的应用仍可能直接联网，本功能无法强制接管流量。",13,skin.Warm),0,12));
    Dialog("确认启动应用",pane,null,Btn("启动",()=>{
     Util.Require(!testMode,"预览模式不会启动应用。");
-    var current=engine;
-    WorkOnVpn("准备启动","正在核对代理来源与进程状态…",()=>{
-     Catalog.Test(route,current,true);
-     Util.Require(Util.Same(path,Catalog.LaunchPath(path)),"应用路径已变化，请重新选择。");
-     Util.Require(!Catalog.RunningPaths().Contains(path),"请先退出这个应用的已有实例，再重新启动。");
-     return start;
-    },checkedStart=>{using(Process.Start(checkedStart)){}Flash("已向新进程传入代理设置，请在应用中确认是否生效。");},()=>PickLaunch(route));
+    StartIndependent("--launch "+LocalOptions(route,true)+" -- "+Terminal.Quote(path));
    },"arrow",true),505,()=>PickLaunch(route));
   }
   internal void LocalCheck(LocalRoute route,bool force=false){
@@ -59,9 +54,9 @@ namespace PureIP {
    if(!force&&origin!=null&&readings.TryGetValue(id,out saved)&&saved.Fresh()){ShowReading("",saved,route);return;}
    var pane=Stack(false);
    pane.Children.Add(Box(Stack(false,Txt(route.Name,14.5,skin.Ink,true),MarginOf(Txt(LocalDescription(route),13,skin.Accent),0,4)),skin.Header,12,null,13));
-   if(route.Kind=="direct")pane.Children.Add(MarginOf(Para("本次连接将绑定这张网卡的 "+(origin!=null&&origin.IPv6?"IPv6":"IPv4")+" 地址和接口，域名由 Windows 系统 DNS 解析。只接入内网的 VPN 可能无法访问检测服务。",12.5,skin.Warm),0,11));
+   if(route.Kind=="direct")pane.Children.Add(MarginOf(Para("连接将绑定这张网卡的 "+(origin!=null&&origin.IPv6?"IPv6":"IPv4")+" 地址和接口。内网专用 VPN 可能无法访问检测服务。",12.5,skin.Warm),0,11));
    pane.Children.Add(MarginOf(Para("「测纯净度」使用 ipnet.coffee 免费接口，限个人、测试和非商业使用。「仅查 IP」使用 Cloudflare。",13.5,skin.Ink),0,13));
-   pane.Children.Add(MarginOf(Para("所选服务会看到出口 IP。不会发送应用路径或客户端名称。检测失败时不会尝试其他线路。",12.5),0,9));
+   pane.Children.Add(MarginOf(Para("检测会先通过所选出口访问 Cloudflare 核对 IP 与加密 DNS。服务方会看到出口 IP。失败时不使用系统 DNS，不切换线路。",12.5),0,9));
    Action<bool> start=quality=>{
     Util.Require(!testMode&&!testing&&!busy,"当前不能发起检测。");
     var e=engine;var sample=Util.Clone(route);testing=true;

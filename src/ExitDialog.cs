@@ -54,8 +54,10 @@ namespace PureIP {
    bool valid=Engine.Usable(target)&&(target.StartsWith("local:")||engine.Exits.ContainsKey(target)&&engine.Exits[target].Selectable()&&!engine.Exits[target].IsGroup);
    pane.Children.Add(Choice("待测线路",valid?Resolved(key):"点击选择可检测的单一出口，不改变应用配置",()=>ChooseRoute(key,ChooseCheck,true,false,()=>ChooseCheck(key)),false,"route"));
    pane.Children.Add(Label("纯净度检测"));
+   pane.Children.Add(Para("先通过所选线路向 Cloudflare 核对出口与加密 DNS，验证失败时停止检测。",12.5,skin.Warm));
+   if(!target.StartsWith("local:"))pane.Children.Add(MarginOf(Para("若节点服务器使用域名，先通过现有代理交给 Cloudflare 加密解析。",12.5),0,7));
    pane.Children.Add(Para("通过这条线路访问 ipnet.coffee，查询出口 IP、纯净度评分、网络类型和黑名单命中情况。免费接口限个人、测试与非商业用途。",13.5,skin.Ink));
-   pane.Children.Add(MarginOf(Para("只想核对 IP 和地区时，选择「仅查 IP」访问 Cloudflare。两种检测均由临时内核发起，服务方会看到出口 IP，不会收到订阅、节点名称或应用路径。",12.5),0,10));
+   pane.Children.Add(MarginOf(Para("只想核对 IP 和地区时，选择「仅查 IP」。服务方会看到出口 IP，不会收到订阅内容或应用路径。",12.5),0,10));
    pane.Children.Add(MarginOf(Para("不切换 Clash 节点。结果在内存展示约 10 分钟。",12.5,skin.Accent),0,9));
    var ip=Btn("仅查 IP",()=>StartCheck(key,false),"pin");var check=Btn("测纯净度",()=>StartCheck(key,true),"shield",true);
    ip.IsEnabled=check.IsEnabled=valid;

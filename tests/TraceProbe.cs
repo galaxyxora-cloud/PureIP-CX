@@ -184,6 +184,16 @@ namespace PureIP {
   static int Main(string[] args){
    Console.OutputEncoding=Encoding.UTF8;
    try{
+    if(args.Length==2&&args[0]=="dns"){
+     var local=LocalProxy.Parse(args[1]);
+     local.Binding=Catalog.VerifyLocal(local,new Engine()).Binding;
+     using(var path=new VerifiedPath(local)){
+      var watch=Stopwatch.StartNew();path.Prove();
+      Util.Require(path.Witness.Country!="未知"&&path.Witness.Ip!="","missing exit");
+      Console.WriteLine("PASS live Cloudflare trace and DoH control over selected loopback proxy ("+watch.ElapsedMilliseconds+" ms). Address omitted.");
+     }
+     return 0;
+    }
     QualityChecks();
     if(args.Length==1&&args[0]=="standalone"){Fixture(null);return 0;}
     if(args.Length==2&&args[0]=="fixture"){Fixture(args[1]);return 0;}

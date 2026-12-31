@@ -84,9 +84,10 @@ async function main(){
   const line=fs.readFileSync(js,'utf8');
   let out=vm.runInContext(line+"\nmain(cfg,'fixture')",context,{timeout:1500});
   assert.equal(out.preserved,'fixture');assert.equal(out.rules.at(-1),'MATCH,original');
-  assert.equal(out.dns['nameserver-policy']['+.test.invalid'],'1.1.1.1');
+  assert.equal(out.dns['nameserver-policy']['+.test.invalid'],'https://1.1.1.1/dns-query#策略 B');
   let fail=vm.runInNewContext(line+"\nmain({rules:[]},'fixture')",{},{timeout:1500});
   assert(fail.rules[0].endsWith(',REJECT'));
+  assert.equal(fail.dns['nameserver-policy']['+.test.invalid'],'https://1.1.1.1/dns-query#REJECT');
   return out;
  };
  testJS();await test(app,'alpha');await test(helper,'alpha');await test(other,'beta');await test(foreign,'original');

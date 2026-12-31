@@ -87,6 +87,15 @@ namespace PureIP {
    var sys=Environment.Is64BitOperatingSystem&&!Environment.Is64BitProcess?"Sysnative":"System32";
    var exe=Util.Sys(sys+(cmd?@"\cmd.exe":@"\WindowsPowerShell\v1.0\powershell.exe"));
    var args=cmd?"/d":"-NoLogo -NoProfile";
+   if(command==null&&!cmd&&kind=="http"){
+    // Windows PowerShell 5.1 web cmdlets can ignore HTTP_PROXY. Set their
+    // proxy in this new process only. Never run content supplied by a child.
+    string url=LocalProxy.UriFor(kind,port,ipv6);
+    string setup="[System.Net.WebRequest]::DefaultWebProxy=[System.Net.WebProxy]::new('"+url+"',$false);"+
+     "$PSDefaultParameterValues['Invoke-WebRequest:Proxy']='"+url+"';"+
+     "$PSDefaultParameterValues['Invoke-RestMethod:Proxy']='"+url+"'";
+    args+=" -NoExit -Command "+Quote(setup);
+   }
    if(command!=null){
     Util.Require(command.Length>0&&!String.IsNullOrWhiteSpace(command[0]),"请在 --run 后提供可执行命令。");
     exe=command[0];args=String.Join(" ",command.Skip(1).Select(Quote));
@@ -95,12 +104,18 @@ namespace PureIP {
    foreach(string k in Keys)start.EnvironmentVariables[k]=Value(k,port,kind,ipv6);
    return start;
   }
+  internal static bool Browser(string exe){
+   return System.Text.RegularExpressions.Regex.IsMatch(Path.GetFileName(exe),@"(?i)^(chrome|msedge|brave|vivaldi|chromium|opera)\.exe$");
+  }
+  internal static string[] BrowserArgs(LocalRoute route){
+   return new[]{"--proxy-server="+LocalProxy.UriFor(route).Replace("socks5h:","socks5:"),
+    "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1, EXCLUDE [::1]","--disable-quic"};
+  }
   internal static ProcessStartInfo ForProgram(LocalRoute route,string exe){
    Util.Require(!String.IsNullOrWhiteSpace(exe)&&!Catalog.Blocked(exe)&&VpnDiscovery.Client(exe)=="","不能通过该出口启动系统组件或 VPN 客户端。");
    Util.Require(route.Binding!=VpnDiscovery.Identity("exe",exe),"不能让本机代理通过自身启动。");
    var command=new List<string>{exe};
-   if(System.Text.RegularExpressions.Regex.IsMatch(Path.GetFileName(exe),@"(?i)^(chrome|msedge|brave|vivaldi|chromium|opera)\.exe$"))
-    command.Add("--proxy-server="+LocalProxy.UriFor(route).Replace("socks5h:","socks5:"));
+   if(Browser(exe))command.AddRange(BrowserArgs(route));
    var start=Prepare(route.Port,false,command.ToArray(),route.Kind,route.IPv6);
    start.WorkingDirectory=Path.GetDirectoryName(exe);
    return start;
@@ -117,7 +132,7 @@ namespace PureIP {
   }
   // Quote for CreateProcess / the Windows C runtime. Never concatenate user
   // arguments into PowerShell source or a cmd /c command string.
-  static string Quote(string value){
+  internal static string Quote(string value){
    var b=new StringBuilder("\"");int slashes=0;
    foreach(char c in value){
     if(c=='\\'){slashes++;continue;}
@@ -127,35 +142,63 @@ namespace PureIP {
   }
   [DllImport("kernel32.dll")]static extern bool AttachConsole(uint id);
   internal static int Execute(string[] args){
-   bool run=args[0]=="--run",cmd=false;
-   bool output=run||args[0]=="--list-vpns";
+   bool run=args[0]=="--run",cmd=false,launch=args[0]=="--launch",check=args[0]=="--check-app";
+   bool output=run||check||args[0]=="--list-vpns"||args[0]=="--list-apps";
+   bool independent=launch||check||args[0]=="--list-apps";
    if(output)AttachConsole(0xffffffff);
    try{
     if(args[0]=="--list-vpns"){Util.Require(args.Length==1,"用法  --list-vpns");return ListVpns();}
-    int i=1;string app="";LocalRoute vpn=null;
+    if(args[0]=="--list-apps"){
+     Util.Require(args.Length==1,"用法  --list-apps");
+     return IndependentRunner.List();
+    }
+    int i=1;string app="",localApp="",binding="",savedHash="";LocalRoute vpn=null;
     while(i<args.Length){
-     if(args[i]=="--app"||args[i]=="--vpn"||args[i]=="--proxy"){
-      Util.Require(app==""&&vpn==null&&i+1<args.Length&&!String.IsNullOrWhiteSpace(args[i+1])&&args[i+1]!="--","请在 --app、--vpn 或 --proxy 中选一项并提供参数。");
+     if(args[i]=="--app"||args[i]=="--local-app"||args[i]=="--vpn"||args[i]=="--proxy"||args[i]=="--adapter"){
+      Util.Require(app==""&&localApp==""&&vpn==null&&i+1<args.Length&&!String.IsNullOrWhiteSpace(args[i+1])&&args[i+1]!="--","请在 --app、--local-app、--vpn 或 --proxy 中选一项并提供参数。");
+      independent=args[i]!="--app";
       if(args[i]=="--app")app=args[i+1];
+      else if(args[i]=="--local-app"){localApp=args[i+1];independent=true;}
+      else if(args[i]=="--adapter"){
+       var item=VpnDiscovery.Adapters("").SingleOrDefault(x=>x.Binding==args[i+1]);
+       Util.Require(item!=null,"网卡已断开，请重新选择。");vpn=item.Create("direct");
+      }
       else vpn=args[i]=="--vpn"?VpnBook.Open().Find(args[i+1]):LocalProxy.Parse(args[i+1]);
       i+=2;
+     }
+     else if(args[i]=="--binding"&&vpn!=null&&binding==""&&i+1<args.Length){
+      binding=args[i+1];i+=2;
+      Util.Require(System.Text.RegularExpressions.Regex.IsMatch(binding,@"\A[A-F0-9]{64}\z"),"无效的出口标识。");
+     }
+     else if(args[i]=="--saved-hash"&&localApp!=""&&savedHash==""&&i+1<args.Length){
+      savedHash=args[i+1];i+=2;
+      Util.Require(savedHash.Length==64,"无效的分流记录标识。");
      }
      else if(!run&&args[i]=="--cmd"){cmd=true;i++;}
      else if(args[i]=="--"){i++;break;}
      else break;
     }
-    Util.Require(run?i<args.Length&&!args[i].StartsWith("--"):i==args.Length,"用法  --terminal [--cmd] [--vpn 收藏名]  或  --run [--app 应用名 | --vpn 收藏名 | --proxy 本机地址] -- 程序 [参数]");
-    if(vpn!=null){
-     Util.Require(vpn.Kind!="direct","VPN 网卡没有通用代理端口。请选择已验证的 HTTP 或 SOCKS5 代理。");
-     Catalog.Test(vpn,new Engine(),true);
+    Util.Require(run?i<args.Length&&!args[i].StartsWith("--"):launch&&vpn!=null?i+1==args.Length:i==args.Length,"用法  --terminal [--cmd] [--local-app 应用名]  或  --run [--local-app 应用名 | --app 应用名 | --vpn 收藏名 | --proxy 本机地址] -- 程序 [参数]");
+    if(launch||check)Util.Require(!cmd&&(localApp!=""||vpn!=null),"请用 --local-app 指定独立分流应用，或指定本机 VPN。");
+    if(localApp!=""||vpn!=null){
+     independent=true;
+     if(vpn!=null){
+      if(binding!=""){Util.Require(vpn.Binding==""||vpn.Binding==binding,"选定出口已更改，请刷新。");vpn.Binding=binding;}
+      var verified=Catalog.VerifyLocal(vpn,new Engine());
+      vpn.Binding=verified.Binding;if(vpn.Name=="")vpn.Name=verified.Create(vpn.Kind).Name;
+     }
+     var chosen=localApp!=""?IndependentBook.Open().Find(localApp):new IndependentApp{Name=vpn.Name,Route=vpn};
+     Util.Require(savedHash==""||savedHash==Util.Hash(Util.J(chosen)),"分流已在其他窗口更新，请刷新后再启动。");
+     if(launch&&vpn!=null)chosen.Path=Catalog.LaunchPath(args[i]);
+     return IndependentRunner.Execute(chosen,launch,check,cmd,run?args.Skip(i).ToArray():null);
     }
-    int port=vpn==null?CheckedPort(null,app):vpn.Port;
-    using(var p=Process.Start(Prepare(port,cmd,run?args.Skip(i).ToArray():null,vpn==null?"http":vpn.Kind,vpn!=null&&vpn.IPv6))){
+    int port=CheckedPort(null,app);
+    using(var p=Process.Start(Prepare(port,cmd,run?args.Skip(i).ToArray():null))){
      if(!run)return 0;
      p.WaitForExit();return p.ExitCode;
     }
    }catch(Exception ex){
-    var error=ex is System.ComponentModel.Win32Exception?"找不到或无法启动命令，请指定可执行程序路径。":Util.Message(ex);
+    var error=ex is System.ComponentModel.Win32Exception?"找不到或无法启动命令，请指定可执行程序路径。":independent?IndependentBook.Error(ex):Util.Message(ex);
     if(output)Console.Error.WriteLine(error);else System.Windows.MessageBox.Show(error,"CX · 终端代理");
     return 1;
    }

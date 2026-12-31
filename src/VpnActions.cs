@@ -5,21 +5,23 @@ using System.Windows.Controls;
 
 namespace PureIP {
  internal partial class MainWindow {
-  void PickVpn(string caption,bool proxyOnly,Action<LocalRoute> picked,Action back){
+  void PickVpn(string caption,Action<LocalRoute> picked,Action back,bool independent=false){
    var pane=Stack(false);
-   Action again=()=>PickVpn(caption,proxyOnly,picked,back);
-   var saved=favorites.Saved.Where(x=>(!proxyOnly||x.Kind!="direct")&&vpns.Find(x)!=null).ToArray();
+   Action again=()=>PickVpn(caption,picked,back,independent);
+   var managed=independent?controllerEntrance:null;
+   var saved=favorites.Saved.Where(x=>vpns.Find(x)!=null).ToArray();
    foreach(var record in saved){
     var v=record;
     pane.Children.Add(MarginOf(Choice(v.Name,"收藏  ·  "+LocalDescription(v),()=>VerifyFavorite(v,picked,again),false,"link"),0,0,5,6));
    }
-   var candidates=vpns.Items.Where(x=>(x.Suggested||x.IsAdapter)&&(!proxyOnly||!x.IsAdapter)&&!saved.Any(v=>x.Matches(v))).ToList();
+   var candidates=vpns.Items.Where(x=>(x.Suggested||x.IsAdapter)&&!saved.Any(v=>x.Matches(v))).ToList();
    foreach(var item in candidates){
     var source=item;
     pane.Children.Add(MarginOf(Choice(source.Title,SourceNote(source),()=>InspectVpn(source,picked,again),false,source.IsAdapter?"laptop":"server"),0,0,5,6));
    }
-   if(saved.Length+candidates.Count==0)pane.Children.Add(MarginOf(Para("没有匹配的本机出口。请先开启客户端的本地代理，或按进程查找监听端口。"),0,3,0,10));
-   if(proxyOnly)pane.Children.Add(MarginOf(Para("需免认证的 HTTP 或 SOCKS5 代理。单独的 VPN 网卡无法提供终端代理地址。",12.5),0,4,0,9));
+   if(managed!=null)pane.Children.Add(MarginOf(Choice(managed.Name,"仅用本机 HTTP 端口  ·  "+managed.Address(),()=>
+    WorkOnVpn("核对本机出口","正在验证本机代理…",()=>{Catalog.Test(managed,new Engine(),true);return Util.Clone(managed);},picked,again),false,"link"),0,0,5,6));
+   if(saved.Length+candidates.Count==0&&managed==null)pane.Children.Add(MarginOf(Para("没有匹配的本机出口。请先开启客户端的本地代理，或按进程查找监听端口。"),0,3,0,10));
    pane.Children.Add(Choice("按进程查找","从本机监听列表中选择客户端和端口",()=>PortPicker(picked,again),false,"search"));
    Dialog(caption,pane,Btn("手动接入",()=>ManualVpn(picked,again),"plus"),null,520,back);
   }
@@ -68,7 +70,7 @@ namespace PureIP {
     if(wait!=dialog)return;
     CloseDialog();done(value);
    },error=>{
-    if(wait==dialog)Dialog("本机出口不可用",Para(Util.Message(error),14,skin.Ink),null,Btn("返回",Back,null,true),468,back);
+    if(wait==dialog)Dialog("操作未完成",Para(IndependentBook.Error(error),14,skin.Ink),null,Btn("返回",Back,null,true),468,back);
    });
   }
   void VerifySource(VpnSource source,string kind,Action<LocalRoute> picked,Action back){
@@ -89,7 +91,7 @@ namespace PureIP {
    if(vpns.Find(v)!=null){VerifyFavorite(v,VpnDetails,()=>EditFavorite(v,false));return;}
    var pane=Stack(false,Txt(v.Name,15,skin.Ink,true),MarginOf(Para(LocalDescription(v)),0,5),
     MarginOf(Para("之前的进程或网卡已不可用。已停止使用该收藏，请先连接原客户端，或重新选择并验证新的入口。",13,skin.Warm),0,12));
-   Dialog("管理收藏",pane,Btn("移除收藏",()=>RemoveFavorite(v)),Btn("重新选择",()=>PickVpn("选择替换出口",false,n=>{
+   Dialog("管理收藏",pane,Btn("移除收藏",()=>RemoveFavorite(v)),Btn("重新选择",()=>PickVpn("选择替换出口",n=>{
     var replacement=Util.Clone(n);replacement.Id=v.Id;replacement.Name=v.Name;EditFavorite(replacement);
    },()=>ViewFavorite(v)),"switch",true),470);
   }
@@ -118,10 +120,9 @@ namespace PureIP {
     MarginOf(Txt(v.Address()+(source!=null&&!nic?"   /   "+source.Owner:""),12.5,skin.Sub),0,5));
    pane.Children.Add(Box(detail,skin.Header,12,null,14));
    Action<string,string,string,Action> add=(title,note,icon,action)=>pane.Children.Add(MarginOf(Choice(title,note,action,false,icon),0,8,4));
-   if(!nic){
-    add("启动应用","选择一个 EXE，通过这个代理启动新进程","apps",()=>PickLaunch(v));
-    add("终端代理","打开 PowerShell、CMD 或复制命令","terminal",()=>LocalTerminal(v));
-   }else pane.Children.Add(MarginOf(Para("网卡没有独立的代理端口。可绑定网卡检测出口，接入分流内核后也可指定给应用。",12.5),0,12));
+   add("保存应用分流","指定应用、专属域名和终端，无需 Clash","shield",()=>PickIndependent(v,()=>VpnDetails(v)));
+   add("启动应用","仅本次使用，先核对出口和加密 DNS","apps",()=>PickLaunch(v));
+   add("终端代理",nic?"通过绑定网卡的临时代理开启终端":"打开 PowerShell、CMD 或复制单次命令","terminal",()=>LocalTerminal(v));
    add("IP 纯净度","按需检查公网出口、地区与评分","shield",()=>LocalCheck(v));
    if(!offline)add("加入应用分流","作为当前订阅的出站，再给应用选择线路","route",()=>UseVpnInPlan(v,null));
    var saved=favorites.Saved.Any(x=>x.Id==v.Id);

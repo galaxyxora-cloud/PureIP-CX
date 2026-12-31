@@ -11,20 +11,35 @@ namespace PureIP {
   internal const int VpnPage=6;
   internal VpnDiscovery vpns=new VpnDiscovery();
   internal VpnBook favorites=new VpnBook();
+  internal IndependentBook localApps=new IndependentBook();
+  LocalRoute controllerEntrance;
+  string appError="";
   bool vpnRefreshing;
   string bookError="";
   sealed class VpnSnapshot {
    public VpnDiscovery Sources;
    public VpnBook Book=new VpnBook();
+   public IndependentBook Apps=new IndependentBook();
+   public LocalRoute Controller=null;
+   public string AppError="";
    public string Error="";
   }
   static VpnSnapshot ReadVpns(Engine engine,IEnumerable<string> paths,Session current){
    var reserved=current==null||current.Existing==null?new int[0]:current.Existing.Plan.Programs.Select(a=>a.TerminalPort).ToArray();
    var data=new VpnSnapshot{Sources=VpnDiscovery.Read(engine,paths,reserved)};
    try{data.Book=VpnBook.Open();}catch(Exception e){data.Error=Util.Message(e);}
+   try{data.Apps=IndependentBook.Open();}catch(Exception e){data.AppError=IndependentBook.Error(e);}
+   if(engine.ServerPid>4&&Terminal.Shared(engine)>0)try{
+    var currentPort=new LocalRoute{Kind="http",Port=Terminal.Shared(engine)};
+    var live=Catalog.VerifyLocal(currentPort,new Engine());
+    if(live.Pid==engine.ServerPid){currentPort.Binding=live.Binding;currentPort.Name="Clash 本机代理";data.Controller=currentPort;}
+   }catch{}
    return data;
   }
-  void AcceptSnapshot(VpnSnapshot data){vpns=data.Sources;favorites=data.Book;bookError=data.Error;}
+  void AcceptSnapshot(VpnSnapshot data){
+   vpns=data.Sources;favorites=data.Book;bookError=data.Error;
+   localApps=data.Apps;appError=data.AppError;controllerEntrance=data.Controller;
+  }
   void RefreshVpns(Action next){
    if(vpnRefreshing||busy)return;
    if(testMode){next();return;}
@@ -42,18 +57,20 @@ namespace PureIP {
     var b=ButtonOf(row,click,null,39,0,name);b.Padding=Space(12,0,12,0);b.HorizontalContentAlignment=HorizontalAlignment.Stretch;
     menus.Children.Add(MarginOf(b,0,0,0,4));
    };
-   action("启动应用","apps",()=>PickVpn("为应用选择代理",true,v=>PickLaunch(v),null));
-   action("终端代理","terminal",()=>PickVpn("为终端选择代理",true,v=>LocalTerminal(v),null));
-   action("IP 纯净度","shield",()=>PickVpn("选择待测出口",false,v=>LocalCheck(v),null));
+   action("启动应用","apps",()=>PickVpn("为应用选择出口",v=>PickLaunch(v),null));
+   action("终端代理","terminal",()=>PickVpn("为终端选择出口",v=>LocalTerminal(v),null));
+   action("IP 纯净度","shield",()=>PickVpn("选择待测出口",v=>LocalCheck(v),null));
    action("分流说明","info",ShowControllerHelp);
   }
   void ShowControllerHelp(){
    var pane=Stack(false);
-   pane.Children.Add(Para("本机代理可直接用于终端和兼容代理设置的应用。VPN 网卡可用于出口检测。其他应用的连接与系统设置保持原样。",14,skin.Ink));
-   pane.Children.Add(Label("需要按应用或域名持续分流"));
-   pane.Children.Add(Para("请打开 Clash Verge Rev，选择订阅并切换到规则模式，再点「重新连接」。接入后，可把其他 VPN 的代理或网卡作为应用出站。",13.5));
+   pane.Children.Add(Para("在「独立分流」为应用选择本机代理或 VPN 网卡。点「启动」或「终端」后，程序先通过选中线路检查出口和加密 DNS。",14,skin.Ink));
+   pane.Children.Add(Label("兼容范围"));
+   pane.Children.Add(Para("启动模式适用于读取代理环境变量或支持代理参数的程序。需要从原快捷方式启动或应用忽略代理时，可了解「进程接管」。",13.5));
+   pane.Children.Add(Label("需要订阅节点或编辑 Clash 规则"));
+   pane.Children.Add(Para("打开 Clash Verge Rev，选择订阅并切换到规则模式，点击下方「重新连接」。独立分流记录会保留。",13.5));
    if(problem!="")pane.Children.Add(MarginOf(Para(problem,12.5,skin.Warm),0,12));
-   Dialog("独立模式与应用分流",pane,null,Btn("重新连接",()=>{CloseDialog();standalone=false;Renew();},"refresh",true),502);
+   Dialog("独立模式与应用分流",pane,null,Btn("重新连接",()=>{CloseDialog();standalone=false;page=VpnPage;Renew();},"refresh",true),502);
   }
   void ChooseStandalone(){
    string text="本次运行将停止读取 Clash 配置，保留已应用的规则和系统网络设置。可随时点「接入 Clash」返回。";

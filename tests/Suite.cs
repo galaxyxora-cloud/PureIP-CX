@@ -107,6 +107,7 @@ partial class Suite {
   Check(!ProcessTree.UnderRoot(kid,processes,it=>it==root),"cycle protection");
   TerminalRules(e,pin,script);
   VpnTests();
+  IndependentTests();
   Console.WriteLine("PASS "+count+" unit assertions");
  }
  static void TerminalRules(Engine e,Exit pin,string script){
@@ -179,7 +180,7 @@ partial class Suite {
   var b=new ProgramRule{Name="Other",Path=Path.Combine(root,@"Other\Other.exe"),Target="node:策略 B"};
   var v=new LocalRoute{Kind="http",Port=Int32.Parse(args[2]),Name="local http"};
   var p=new Plan{Programs=new List<ProgramRule>{a,b},Locals=new List<LocalRoute>{v}};
-  p.Domains.Add(new DomainRule{Host="test.invalid",Target="node:策略 B",Dns="1.1.1.1"});
+  p.Domains.Add(new DomainRule{Host="test.invalid",Target="node:策略 B",Dns="https://1.1.1.1/dns-query",DnsViaRoute=true});
   switch(args[1]){
    case "first":break;
    case "terminal":

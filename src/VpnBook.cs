@@ -26,7 +26,7 @@ namespace PureIP {
    }
    return book;
   }
-  static void Validate(LocalRoute v){
+  internal static void Validate(LocalRoute v){
    Util.Require(v!=null&&Regex.IsMatch(v.Id??"",@"\A[a-zA-Z0-9_]{1,40}\z")&&Regex.IsMatch(v.Binding??"",@"\A[A-F0-9]{64}\z"),"收藏缺少本机来源，请重新验证。");
    Util.Require(!String.IsNullOrWhiteSpace(v.Name)&&v.Name.Length<=64&&v.Name.Trim()==v.Name&&!Regex.IsMatch(v.Name,@"[\p{Cc}\p{Cf}]"),"请输入 1 到 64 字的名称。");
    if(v.Kind=="direct")Util.Require(!String.IsNullOrWhiteSpace(v.Adapter)&&v.Adapter.Length<=256,"收藏的网卡无效。");

@@ -125,7 +125,8 @@ namespace PureIP {
    var list=ListBody(PageRows("域名规则对所有应用生效，优先于应用规则。可只指定解析器，保留原有路由。DNS 策略仅对经过 Clash DNS 的请求有效。","globe"));
    if(plan.Domains.Count==0)Blank(list,"globe","按域名设置例外","例如让一个站点使用指定节点，或为它和子域名单独选择 DNS。","添加域名",()=>EditDomain(null));
    foreach(var d in plan.Domains.OrderBy(x=>x.Host)){
-    list.Children.Add(MarginOf(Choice(d.Host+(d.Suffix?"  ·  含子域名":""),plan.Friendly(d.Target)+"    /    DNS   "+(d.Dns==""?"沿用原配置":d.Dns),()=>EditDomain(d),false,"globe"),0,0,4,7));
+    string dnsLabel=d.Dns==""?"沿用原配置":(d.DnsViaRoute?"跟随线路  ·  ":d.Dns.StartsWith("https://",StringComparison.OrdinalIgnoreCase)?"加密  ·  ":"明文  ·  ")+d.Dns;
+    list.Children.Add(MarginOf(Choice(d.Host+(d.Suffix?"  ·  含子域名":""),plan.Friendly(d.Target)+"    /    DNS   "+dnsLabel,()=>EditDomain(d),false,"globe"),0,0,4,7));
    }
   }
   internal void EditDomain(DomainRule old){
@@ -136,16 +137,19 @@ namespace PureIP {
     domain.TextChanged+=(o,e)=>d.Host=domain.Text;
     pane.Children.Add(MarginOf(CheckLine("包含子域名",d.Suffix,()=>{d.Suffix=!d.Suffix;show();}),0,8));
     pane.Children.Add(Label("优先线路"));
-    pane.Children.Add(Choice(plan.Friendly(d.Target),Resolved(d.Target),()=>ChooseRoute(d.Target,v=>{d.Target=v;show();},true,true,show)));
+    bool canRoute=d.Target!="direct"&&d.Target!="reject"&&d.Target!="dns";
+    pane.Children.Add(Choice(plan.Friendly(d.Target),Resolved(d.Target),()=>ChooseRoute(d.Target,v=>{d.Target=v;if(v=="direct"||v=="reject"||v=="dns")d.DnsViaRoute=false;show();},true,true,show)));
     pane.Children.Add(Label("DNS 解析器，可留空"));pane.Children.Add(Input(d.Dns,out dns));dns.TextChanged+=(o,e)=>d.Dns=dns.Text;
     var row=Stack(true);
-    foreach(string s in new[]{"沿用原配置","223.5.5.5","1.1.1.1","8.8.8.8"}){
-     var ip=s;row.Children.Add(MarginOf(Btn(s,()=>dns.Text=ip=="沿用原配置"?"":ip,null,false,32),0,0,6));
+    foreach(string s in new[]{"沿用原配置","1.1.1.1","8.8.8.8"}){
+     var ip=s;row.Children.Add(MarginOf(Btn(s,()=>{d.Dns=ip=="沿用原配置"?"":"https://"+ip+"/dns-query";d.DnsViaRoute=d.Dns!=""&&canRoute;show();},null,false,32),0,0,6));
     }
     pane.Children.Add(MarginOf(row,0,8));
-    pane.Children.Add(MarginOf(Para("也可填入 HTTPS DNS 地址。域名将由你选择的解析服务处理。",12),0,12));
+    if(canRoute)pane.Children.Add(MarginOf(CheckLine("加密 DNS 跟随优先线路",d.DnsViaRoute,()=>{d.DnsViaRoute=!d.DnsViaRoute;show();}),0,8));
+    pane.Children.Add(MarginOf(Para("快捷选项使用 HTTPS。手动只填 IP 会产生明文 DNS。跟随线路需由 Clash 提供节点域名的引导解析，避免循环。",12.5,skin.Warm),0,9));
     Dialog("域名与 DNS",pane,old==null?null:Btn("移除",()=>{plan.Domains.Remove(old);Changed();}),Btn("保存规则",()=>{
      d.Host=Util.Domain(d.Host);d.Dns=Compiler.DnsValue(d.Dns);Util.Require(d.Target!="dns"||d.Dns!="","请指定 DNS 解析器。");
+     if(d.DnsViaRoute)Compiler.RoutedDns(d,plan,engine);
      Util.Require(!plan.Domains.Any(x=>x!=old&&x.DnsKey()==d.DnsKey()),"该条规则已经存在。");
      if(old==null)plan.Domains.Add(d);else plan.Domains[plan.Domains.IndexOf(old)]=d;
      Changed();

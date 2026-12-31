@@ -36,6 +36,22 @@ namespace PureIP {
    w.vpns=new VpnDiscovery{Items=new List<VpnSource>{http,socks,extra,nic,vpn}};
    var saved=http.Create("http");saved.Name="工作代理";saved.Id="localdemo";w.favorites=new VpnBook();w.favorites.Saved.Add(saved);
   }
+  static void LocalAppExamples(MainWindow w){
+   var primary=w.favorites.Saved.Single();
+   var socks=w.vpns.Items.First(x=>x.Port==20808).Create("socks5");socks.Name="开发代理";
+   var nic=w.vpns.Items.First(x=>x.Title=="工作隧道").Create("direct");nic.Name="工作隧道";
+   var browser=new IndependentApp{Id="browser12345",Name="Google Chrome",Path=@"C:\Program Files\Google\Chrome\Application\chrome.exe",Route=nic,Folder=true};
+   browser.Sites.Add(new IndependentSite{Host="example.org",Route=primary});
+   browser.Sites.Add(new IndependentSite{Host="ads.example.org",Route=new LocalRoute{Kind="reject"}});
+   browser.Pins[CaptureRules.Identity(nic)]="203.0.113.8";
+   var editor=new IndependentApp{Id="editor123456",Name="Visual Studio Code",Path=@"C:\Program Files\Microsoft VS Code\Code.exe",Route=socks};
+   editor.Sites.Add(new IndependentSite{Host="example.net",Suffix=false,Route=nic});
+   w.localApps=new IndependentBook{Apps=new List<IndependentApp>{browser,editor,
+    new IndependentApp{Name="Microsoft Edge",Path=@"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",Route=primary},
+    new IndependentApp{Name="PowerShell",Path=@"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe",Route=socks},
+    new IndependentApp{Name="curl",Path=@"C:\Windows\System32\curl.exe",Route=nic}}};
+   w.localApps.Validate();
+  }
   static void Interactions(MainWindow w){
    Util.Require(w.skin.Id==2,"default blue");
    w.Draw();
@@ -142,7 +158,7 @@ namespace PureIP {
    click("设置与外观");click("沿用 Clash 规则");click("应用白名单");Util.Require(w.plan.Scope=="list","scope");
    click("域名与 DNS");click("添加域名");
    var field=Nodes<TextBox>((FrameworkElement)w.Content).First(t=>t.IsEnabled);field.Text="DEMO.invalid";click("1.1.1.1");click("保存规则");
-   Util.Require(w.plan.Domains.Single().Host=="demo.invalid","domain");
+   Util.Require(w.plan.Domains.Single().Host=="demo.invalid"&&w.plan.Domains.Single().DnsViaRoute&&w.plan.Domains.Single().Dns=="https://1.1.1.1/dns-query","encrypted routed DNS default");
    click("预览规则");Util.Require(Nodes<TextBox>((FrameworkElement)w.Content).Any(t=>t.Text.Contains("demo.invalid")),"preview");
    click("历史备份");click("连接检查");click("节点与链路");click("添加本地 VPN");click("HTTP");click("取消");
    click("应用分流");var box=Nodes<TextBox>((FrameworkElement)w.Content).First();box.Text="__missingName__";layout();
@@ -169,11 +185,44 @@ namespace PureIP {
    Util.Require(Nodes<TextBlock>((FrameworkElement)w.Content).Any(t=>t.Text.Contains("--vpn localdemo")),"favorite terminal disconnected");
    click("取消");click("启动应用");click("返回");click("完成");
    click("工作隧道 查看");click("使用网卡");
-   Util.Require(!Nodes<Button>((FrameworkElement)w.Content).Any(b=>b.IsEnabled&&Nodes<TextBlock>(b).Any(t=>t.Text=="终端代理")),"no false adapter proxy");
+   click("终端代理");
+   Util.Require(Nodes<TextBlock>((FrameworkElement)w.Content).Any(t=>t.Text.Contains("--adapter ")),"NIC uses bound relay");
+   click("取消");
    click("IP 纯净度");
-   Util.Require(Nodes<TextBlock>((FrameworkElement)w.Content).Any(t=>t.Text.Contains("Windows 系统 DNS")),"DNS disclosure");
+   Util.Require(Nodes<TextBlock>((FrameworkElement)w.Content).Any(t=>t.Text.Contains("加密 DNS")&&t.Text.Contains("不使用系统 DNS")),"DNS disclosure");
    click("取消");click("完成");
    click("分流说明");click("取消");
+   var originalApps=w.inventory;
+   w.inventory=new List<ProgramRule>{new ProgramRule{Name="Demo Editor",Path=@"D:\Demo Editor\Editor.exe"}};
+   click("独立分流");click("添加应用");click("Demo Editor");click("选择本机出口");click("工作隧道");click("使用网卡");
+   click("添加域名");
+   Nodes<TextBox>((FrameworkElement)w.Content).Single(x=>x.IsEnabled).Text="Example.Org.";
+   click("包含子域名");click("选择其他出口");click("工作代理");click("确认域名");
+   click("添加域名");Nodes<TextBox>((FrameworkElement)w.Content).Single(x=>x.IsEnabled).Text="blocked.example.org";
+   click("拦截");click("确认域名");click("保存分流");
+   var savedApp=IndependentBook.Open().Apps.Single();
+   Util.Require(w.page==MainWindow.IndependentPage&&savedApp.Route.Kind=="direct"&&savedApp.Sites.Count==2&&savedApp.Resolve("example.org").Port==10809&&savedApp.Resolve("a.example.org").Kind=="direct"&&savedApp.Resolve("blocked.example.org").Kind=="reject","independent app persisted");
+   click("Demo Editor 启动");click("取消");click("Demo Editor 终端");click("CMD");
+   Util.Require(Nodes<TextBlock>((FrameworkElement)w.Content).Any(t=>t.Text.Contains("--run --local-app "+savedApp.Id)&&!t.Text.Contains("Out-Host")),"CMD local-app");
+   click("PowerShell");Util.Require(Nodes<TextBlock>((FrameworkElement)w.Content).Any(t=>t.Text.Contains("Out-Host")),"PowerShell local-app");click("取消");
+   click("Demo Editor 更多");click("验证出口和 DNS");click("取消");click("完成");
+   click("Demo Editor 更多");click("创建桌面快捷方式");click("创建");
+   var shortcut=Path.Combine(w.previewDesktop,"Demo Editor · CX 分流.lnk");
+   Util.Require(File.Exists(shortcut),"independent shortcut written to test desktop");
+   bool linkRefused=false;try{ThemeLink.AppShortcut(w.previewDesktop,savedApp);}catch(InvalidOperationException){linkRefused=true;}
+   Util.Require(linkRefused&&File.ReadAllText(lnk)=="custom","preserve existing shortcuts");
+   var result=savedApp.Providers().ToDictionary(CaptureRules.Identity,v=>Reading.From("203.0.113.7","JP"));
+   w.ShowIndependentResult(savedApp,result);click("锁定这些 IP");
+   Util.Require(IndependentBook.Open().Apps.Single().Pins.Count==2,"pins saved");
+   click("Demo Editor 更多");click("验证出口和 DNS");click("解除锁定");click("确认解除");
+   Util.Require(IndependentBook.Open().Apps.Single().Pins.Count==0,"pins cleared");
+   click("进程接管");click("使用说明");click("返回");click("取消");
+   click("Demo Editor 编辑分流");click("移除 blocked.example.org");click("取消");
+   Util.Require(IndependentBook.Open().Apps.Single().Sites.Count==2,"discard edit");
+   click("Demo Editor 更多");click("移除分流");click("确认移除");
+   Util.Require(IndependentBook.Open().Apps.Count==0&&!w.Dirty(),"removed independently");
+   w.inventory=originalApps;click("本机 VPN");
+   Console.WriteLine("PASS independent NIC app, per-domain proxy and reject, saved rules, command examples, IP locks, capture disclosure, discard and remove");
    var custom=w.vpns.Items.Single(x=>x.Port==35080);
    w.vpns.Items.Clear();w.vpns.Items.Add(custom);
    w.favorites.Saved.Clear();w.favorites.Saved.Add(custom.Create("socks5"));
@@ -260,6 +309,17 @@ namespace PureIP {
      for(int i=0;i<4;i++){w.skin=new Skin(i);w.Draw();Shot(w,"standalone"+i,1120,785);}
      w.skin=new Skin(2);w.Draw();
      w.LocalTerminal(w.favorites.Saved.Single());Shot(w,"standalone-terminal",1120,785);
+     LocalAppExamples(w);w.page=MainWindow.IndependentPage;
+     for(int i=0;i<4;i++){w.skin=new Skin(i);w.Draw();Shot(w,"independent"+i,1120,785);}
+     w.skin=new Skin(2);w.Draw();var sampleApp=w.localApps.Apps.First();
+     w.EditIndependent(Util.Clone(sampleApp));Shot(w,"independent-rules",1120,785);
+     w.IndependentTerminal(sampleApp,null);Shot(w,"independent-terminal",1120,785);
+     w.CaptureOptions();Shot(w,"independent-capture",1120,785);
+     w.ShowIndependentResult(sampleApp,sampleApp.Providers().ToDictionary(CaptureRules.Identity,v=>v.Kind=="direct"?Reading.From("203.0.113.8","JP"):Reading.From("198.51.100.25","SG")));
+     Shot(w,"independent-dns",1120,785);
+     w.Width=840;w.Height=505;w.Draw();Shot(w,"small-independent",840,505);
+     w.EditIndependent(Util.Clone(sampleApp));Shot(w,"small-independent-rules",840,505);
+     w.page=MainWindow.VpnPage;
      w.Width=840;w.Height=505;w.Draw();Shot(w,"small-vpn",840,505);
      w.VpnDetails(w.favorites.Saved.Single());Shot(w,"small-vpn-actions",840,505);
      w.LocalCheck(w.vpns.Items.First(x=>x.IsAdapter).Create("direct"));Shot(w,"small-vpn-check",840,505);

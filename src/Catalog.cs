@@ -166,27 +166,46 @@ namespace PureIP {
   internal sealed class Listener {
    internal int Port,Pid,Address;
    internal bool IPv6;
+   internal long Created;
    internal bool Local{get{return Address==0||Address==0x0100007F;}}
   }
-  internal static List<Listener> TcpListeners(bool ipv6=false){
-   // TCP_TABLE_OWNER_PID_LISTENER, filtered by address family. Only the
-   // wildcard and loopback address are ever eligible for this application.
+  internal static int LoopbackClient(int clientPort,int serverPort){
+   // The client half of one established connection, not its listening server.
+   int size=0;byte[] data=null;
+   for(int i=0;i<4;i++){
+    uint status=GetExtendedTcpTable(data,ref size,false,2,4,0);
+    if(status==122&&size>0&&size<16777216){data=new byte[size];continue;}
+    if(status!=0||data==null||data.Length<4)return 0;
+    int count=BitConverter.ToInt32(data,0);
+    if(count<0||count>(data.Length-4)/24)return 0;
+    for(int n=0,k=4;n<count;n++,k+=24){
+     if(data[k+8]*256+data[k+9]!=clientPort||data[k+16]*256+data[k+17]!=serverPort)continue;
+     if(BitConverter.ToInt32(data,k)==5&&BitConverter.ToInt32(data,k+4)==0x0100007F&&BitConverter.ToInt32(data,k+12)==0x0100007F)
+      return BitConverter.ToInt32(data,k+20);
+    }
+    break;
+   }
+   return 0;
+  }
+  internal static List<Listener> TcpListeners(bool ipv6=false,bool timestamps=false){
+   // OWNER_MODULE_LISTENER carries a FILETIME for the lifetime of this
+   // listener. The two tables use 8- and 4-byte alignment respectively.
    int size=0;byte[] data=null;var result=new List<Listener>();
    for(int i=0;i<4;i++){
-    var status=GetExtendedTcpTable(data,ref size,false,ipv6?23:2,3,0);
+    var status=GetExtendedTcpTable(data,ref size,false,ipv6?23:2,timestamps?6:3,0);
     if(status==122&&size>0&&size<16777216){data=new byte[size];continue;}
     if(status!=0||data==null||data.Length<4)return result;
     int count=BitConverter.ToInt32(data,0);
-    int stride=ipv6?56:24;
-    if(count<0||count>(data.Length-4)/stride)return result;
-    for(int row=0,k=4;row<count;row++,k+=stride){
+    int fields=ipv6?56:24,offset=timestamps?8:4,stride=fields+(timestamps?136:0);
+    if(count<0||count>(data.Length-offset)/stride)return result;
+    for(int row=0,k=offset;row<count;row++,k+=stride){
      int off=k+(ipv6?20:8);
      int address=BitConverter.ToInt32(data,k+4);
      if(ipv6){
       bool local=true;for(int b=0;b<15;b++)if(data[k+b]!=0){local=false;break;}
       address=!local?-1:data[k+15]==0?0:data[k+15]==1?0x0100007F:-1;
      }
-     result.Add(new Listener{Address=address,IPv6=ipv6,Port=data[off]*256+data[off+1],Pid=BitConverter.ToInt32(data,k+stride-4)});
+     result.Add(new Listener{Address=address,IPv6=ipv6,Port=data[off]*256+data[off+1],Pid=BitConverter.ToInt32(data,k+fields-4),Created=timestamps?BitConverter.ToInt64(data,k+fields):0});
     }
     break;
    }
@@ -199,6 +218,15 @@ namespace PureIP {
    return owners.Length==1?owners[0]:0;
   }
   public static string ListenerOwner(int port,bool ipv6=false){int pid=ListenerPid(port,false,ipv6);return pid>0?ProcessPath(pid):"";}
+  // Some VPNs run as a Windows service whose image path is not readable.
+  // Accept only a recognized VPN name AND the same PID and creation time.
+  // A client restart requires a fresh selection, even if it reuses the port.
+  internal static VpnSource ServiceListener(Listener item,string name,Engine engine){
+   if(item==null||item.Created<=0||!item.Local||!AllowedProvider(name,engine,item.Pid)||VpnDiscovery.Client(name)=="")return null;
+   var id=name+"|"+item.Pid+"|"+item.Created+"|"+item.Port+"|"+item.IPv6;
+   return new VpnSource{Port=item.Port,IPv6=item.IPv6,Owner=name,Title=Path.GetFileNameWithoutExtension(name),Pid=item.Pid,
+    Suggested=true,Wildcard=item.Address==0,Source="服务进程 · 重启后需重选",Binding=VpnDiscovery.Identity("listener",id)};
+  }
   internal static bool AllowedProvider(string path,Engine e,int pid){
    if(pid<=4||pid==e.ServerPid||String.IsNullOrEmpty(path))return false;
    if(Regex.IsMatch(Path.GetFileName(path),@"(?i)^clash-verge(?:-service)?\.exe$"))return false;
@@ -215,6 +243,13 @@ namespace PureIP {
    Util.Require(l.Kind=="http"||l.Kind=="socks5","不支持的本机代理协议。");
    Util.Require(l.Port>0&&l.Port<=65535&&!e.Ports.Contains(l.Port)&&e.Port!=l.Port&&e.HttpPort!=l.Port,"端口无效或与当前内核端口冲突。");
    var pid=ListenerPid(l.Port,false,l.IPv6);string path=pid==0?"":ProcessPath(pid);
+   if(pid>4&&(path==""||!String.IsNullOrEmpty(l.Binding)&&l.Binding!=VpnDiscovery.Identity("exe",path))){
+    var listener=TcpListeners(l.IPv6,true).Where(x=>x.Local&&x.Port==l.Port).ToArray();
+    if(listener.Length==1&&listener[0].Pid==pid){
+     var service=ServiceListener(listener[0],ProcessTree.Name(pid),e);
+     if(service!=null&&service.Matches(l)&&pid==ListenerPid(l.Port,false,l.IPv6))return service;
+    }
+   }
    Util.Require(AllowedProvider(path,e,pid),"未找到可用的本机监听进程。请检查客户端是否开启，且端口不属于当前内核。");
    var live=new VpnSource{Port=l.Port,IPv6=l.IPv6,Pid=pid,Owner=Path.GetFileName(path),Title=Path.GetFileNameWithoutExtension(path),Binding=VpnDiscovery.Identity("exe",path)};
    Util.Require(live.Matches(l),"端口已由其他程序监听。请到「本机 VPN」核对后重新选择。");

@@ -55,10 +55,8 @@ namespace PureIP {
    }
    return false;
   }
-  public static Dictionary<string,int> Inspect(ProgramRule app){
-   var result=new Dictionary<string,int>(StringComparer.OrdinalIgnoreCase);
-   if(String.IsNullOrEmpty(app.Path))return result;
-   long before;GetSystemTimeAsFileTime(out before);
+  static List<Entry> Snapshot(out long before){
+   GetSystemTimeAsFileTime(out before);
    var shot=CreateToolhelp32Snapshot(2,0);
    Util.Require(shot!=new IntPtr(-1),"无法获取进程快照，请稍后重试。");
    var entries=new List<Entry>();
@@ -67,6 +65,35 @@ namespace PureIP {
     Util.Require(Process32FirstW(shot,ref entry),"无法读取进程，请稍后重试。");
     do{entries.Add(entry);}while(Process32NextW(shot,ref entry));
    }finally{Catalog.CloseHandle(shot);}
+   return entries;
+  }
+  internal static string Name(int pid){
+   long before;
+   return Snapshot(out before).FirstOrDefault(x=>x.Pid==pid).Name??"";
+  }
+  internal static Dictionary<int,string> Names(){
+   long before;
+   return Snapshot(out before).GroupBy(x=>x.Pid).Where(g=>g.Count()==1).ToDictionary(g=>g.Key,g=>g.Single().Name);
+  }
+  // Read only the ancestry of the process that opened this specific socket.
+  // An unrelated process reusing a PID must not inherit a relay.
+  internal static bool InFamily(int pid,int root,long created){
+   if(pid<=4||root<=4||created<=0)return false;
+   long before;var snapshot=Snapshot(out before).ToDictionary(x=>x.Pid);
+   long newest=before;
+   for(int i=0;i<64&&pid>4;i++){
+    Entry row;if(!snapshot.TryGetValue(pid,out row))return false;
+    var item=Read(row,newest);
+    if(item==null||item.Start<created)return false;
+    if(item.Pid==root)return item.Start==created;
+    newest=item.Start;pid=item.Parent;
+   }
+   return false;
+  }
+  public static Dictionary<string,int> Inspect(ProgramRule app){
+   var result=new Dictionary<string,int>(StringComparer.OrdinalIgnoreCase);
+   if(String.IsNullOrEmpty(app.Path))return result;
+   long before;var entries=Snapshot(out before);
    string main=Path.GetFileName(app.Path);
    var queue=new Queue<Entry>(entries.Where(e=>Util.Same(main,e.Name)));
    var children=entries.ToLookup(e=>e.Parent);

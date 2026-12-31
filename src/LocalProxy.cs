@@ -63,12 +63,15 @@ namespace PureIP {
    throw new IOException();
   }
   internal static void Tunnel(Stream stream,string kind,string host,int port){
-   Util.Require(port>0&&port<=65535&&Regex.IsMatch(host,@"\A[a-zA-Z0-9.\-]{1,253}\z"),"无效的检测地址。");
-   if(kind=="http"){ConnectHttp(stream,host+":"+port);return;}
+   IPAddress ip;bool literal=IPAddress.TryParse(host,out ip);
+   Util.Require(port>0&&port<=65535&&(literal&&Util.Same(ip.ToString(),host)&&!host.Contains("%")||
+    !literal&&Regex.IsMatch(host,@"\A[a-zA-Z0-9.\-]{1,253}\z")),"无效的连接地址。");
+   if(kind=="http"){ConnectHttp(stream,(host.Contains(":")?"["+host+"]":host)+":"+port);return;}
    Util.Require(kind=="socks5","不支持的代理协议。");
    Hello(stream);
-   var name=Encoding.ASCII.GetBytes(host);
-   Write(stream,new byte[]{5,1,0,3,(byte)name.Length}.Concat(name).Concat(new[]{(byte)(port>>8),(byte)port}).ToArray());
+   var name=literal?ip.GetAddressBytes():Encoding.ASCII.GetBytes(host);
+   var start=literal?new byte[]{5,1,0,(byte)(name.Length==4?1:4)}:new byte[]{5,1,0,3,(byte)name.Length};
+   Write(stream,start.Concat(name).Concat(new[]{(byte)(port>>8),(byte)port}).ToArray());
    var prefix=Read(stream,4);
    Util.Require(prefix[0]==5&&prefix[1]==0&&prefix[2]==0,"SOCKS5 代理未能建立检测连接。");
    int len=prefix[3]==1?4:prefix[3]==4?16:prefix[3]==3?Read(stream,1)[0]:0;

@@ -14,6 +14,7 @@ namespace PureIP {
  internal sealed class Control {
   readonly string pipe;
   int serverPid;
+  internal int ServerPid{get{return serverPid;}}
   [DllImport("kernel32.dll",SetLastError=true)]
   static extern bool GetNamedPipeServerProcessId(SafePipeHandle handle,out int pid);
   public Control(string yaml){

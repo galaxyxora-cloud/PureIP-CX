@@ -1,4 +1,4 @@
-﻿param([string]$Core='',[switch]$Integration,[switch]$LiveRead,[switch]$ExitIP,[switch]$Quality,[switch]$Standalone)
+﻿param([string]$Core='',[switch]$Integration,[switch]$LiveRead,[switch]$ExitIP,[switch]$Quality,[switch]$Standalone,[string]$RouterArchive='')
 $ErrorActionPreference='Stop'
 Set-Location -LiteralPath (Split-Path -Parent $PSScriptRoot)
 & .\tools\compile.ps1 tests
@@ -23,19 +23,26 @@ if($LiveRead){
  & .\build\probe.exe
  if($LASTEXITCODE){throw 'Read-only check failed'}
 }
-if($Standalone -or $Integration){
+if($Integration -and !$Core){
+ $client=Get-Process -Name 'clash-verge' -ErrorAction SilentlyContinue | Where-Object {$_.Path} | Select-Object -First 1
+ if($client){$Core=Join-Path (Split-Path -Parent $client.Path) 'verge-mihomo.exe'}
+}
+if($Standalone -or $Integration -or $RouterArchive){
  & node.exe tests\vpn.cjs
  if($LASTEXITCODE){throw 'Standalone VPN integration test failed'}
+ & .\tools\compile.ps1 independent
+ $priorCore=$env:CX_ROUTE_CORE
+ try{
+  $env:CX_ROUTE_CORE=if($Integration){$Core}else{''}
+  if($RouterArchive){& node.exe tests\independent.cjs $RouterArchive}else{& node.exe tests\independent.cjs}
+  if($LASTEXITCODE){throw 'Independent app and DNS tests failed'}
+ }finally{$env:CX_ROUTE_CORE=$priorCore}
  if(!$Integration){
   & .\build\trace.exe standalone
   if($LASTEXITCODE){throw 'Standalone TLS integration test failed'}
  }
 }
 if($Integration){
- if(!$Core){
-  $client=Get-Process -Name 'clash-verge' -ErrorAction SilentlyContinue | Where-Object {$_.Path} | Select-Object -First 1
-  if($client){$Core=Join-Path (Split-Path -Parent $client.Path) 'verge-mihomo.exe'}
- }
  if(!$Core -or !(Test-Path -LiteralPath $Core)){throw 'Please specify the local path of verge-mihomo.exe with -Core'}
  & .\build\trace.exe fixture $Core
  if($LASTEXITCODE){throw 'Local TLS fixture failed'}

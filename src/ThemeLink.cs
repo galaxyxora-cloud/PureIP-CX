@@ -128,6 +128,29 @@ namespace PureIP {
     Util.Require(Inspect(desktop,theme)==Status.Current,"快捷方式已写入，但无法核实图标。请在设置中重试。");
    }finally{if(File.Exists(temp))File.Delete(temp);}
   }
+  internal static string AppShortcut(string desktop,IndependentApp app){
+   app.Validate();
+   Util.Require(!String.IsNullOrEmpty(desktop)&&Directory.Exists(desktop),"未找到桌面文件夹。");
+   string name=String.Concat(app.Name.Select(c=>Path.GetInvalidFileNameChars().Contains(c)?'_':c)).Trim().TrimEnd('.');
+   Util.Require(name.Length>0,"请先填写有效的应用名称。");
+   var dest=Path.Combine(desktop,name+" · CX 分流.lnk");
+   Util.Require(!File.Exists(dest),"桌面上已有同名快捷方式，已保留原文件。");
+   var temp=Path.Combine(desktop,"CX-"+Guid.NewGuid().ToString("N")+".lnk");
+   string arguments="--launch --local-app "+app.Id;
+   try{
+    WithLink(temp,link=>{
+     Set(link,"TargetPath",Exe);Set(link,"WorkingDirectory",Path.GetDirectoryName(Exe));
+     Set(link,"Arguments",arguments);Set(link,"IconLocation",app.Path+",0");
+     Set(link,"Description","通过 CX 独立分流启动 "+app.Name);
+     link.GetType().InvokeMember("Save",BindingFlags.InvokeMethod,null,link,null);
+    });
+    WithLink(temp,link=>Util.Require(Util.Same(Get(link,"TargetPath"),Exe)&&Get(link,"Arguments")==arguments,
+     "Windows 未正确保存分流参数，已取消创建。"));
+    File.Move(temp,dest);
+    SHChangeNotify(2,0x0005|0x2000,dest,IntPtr.Zero);
+    return dest;
+   }finally{if(File.Exists(temp))File.Delete(temp);}
+  }
   [DllImport("shell32.dll",CharSet=CharSet.Unicode)]static extern void SHChangeNotify(int evt,uint flags,string file,IntPtr extra);
  }
 }

@@ -119,7 +119,7 @@ namespace PureIP {
     }
     if(tab==3&&text==""&&back==null){
      Action reopen=()=>ChooseRoute(key,picked,inherit,domain,back,site);
-     list.Children.Add(MarginOf(Choice("识别本机出口","选择代理或虚拟网卡，加入当前方案并使用",()=>PickVpn("选择本机出口",false,v=>UseVpnInPlan(v,picked),reopen),false,"search"),0,0,5,6));
+     list.Children.Add(MarginOf(Choice("识别本机出口","选择代理或虚拟网卡，加入当前方案并使用",()=>PickVpn("选择本机出口",v=>UseVpnInPlan(v,picked),reopen),false,"search"),0,0,5,6));
     }
     if(tab==3||tab==0&&text!="")foreach(var v in plan.Locals)add(v.Key(),v.Name,LocalDescription(v),"laptop");
     more();

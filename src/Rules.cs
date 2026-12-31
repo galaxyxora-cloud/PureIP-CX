@@ -63,6 +63,17 @@ namespace PureIP {
    Util.Require(Uri.TryCreate(s,UriKind.Absolute,out u)&&u.Scheme=="https"&&!u.IsLoopback&&u.UserInfo==""&&u.Fragment==""&&u.Query==""&&u.Host.Contains(".")&&!Regex.IsMatch(s,@"[\s\\,]"),"DNS 请使用解析器 IP 或不含账号和参数的 HTTPS 地址。");
    return u.AbsoluteUri;
   }
+  internal static string RoutedDns(DomainRule rule,Plan plan,Engine engine){
+   string value=DnsValue(rule.Dns);
+   if(!rule.DnsViaRoute)return value;
+   IPAddress ip;
+   Util.Require(value.StartsWith("https://",StringComparison.OrdinalIgnoreCase)&&IPAddress.TryParse(new Uri(value).DnsSafeHost,out ip),
+    "跟随线路时请使用 IP 地址形式的 HTTPS DNS，例如 https://1.1.1.1/dns-query，避免先解析服务域名。");
+   Util.Require(rule.Target!="dns"&&rule.Target!="reject"&&rule.Target!="direct","请选择具体的代理出口或关闭解析跟随。");
+   string name=Target(rule.Target,plan,engine);
+   Util.Require(!Regex.IsMatch(name,@"[&#=%?\p{Cc}]|^(?i:rules|direct|reject|h3|disable-ipv6|skip-cert-verify|ecs|ecs-override)$")&&name.Trim()==name,"此线路名称不能安全地用于 DNS 参数，请更换线路。");
+   return value+"#"+name;
+  }
   static void Route(Layer layer,string rule,string target,HashSet<string> tcp){
    if(tcp.Contains(target))layer.Rules.Add((rule=="MATCH"?"NETWORK,UDP":And(rule,"NETWORK,UDP"))+",REJECT");
    layer.Rules.Add(rule+","+target);
@@ -145,8 +156,8 @@ namespace PureIP {
    foreach(var d in p.Domains.OrderByDescending(x=>x.Host.Length).ThenBy(x=>x.Suffix)){
     Util.Require(Util.Domain(d.Host)==d.Host&&domains.Add(d.DnsKey()),"域名重复或无效，请检查域名规则。");
     if(d.Target!="dns")Route(l,(d.Suffix?"DOMAIN-SUFFIX,":"DOMAIN,")+d.Host,Target(d.Target,p,e),tcp);
-    if(!String.IsNullOrWhiteSpace(d.Dns))l.Dns.Add(d.DnsKey(),DnsValue(d.Dns));
-    else Util.Require(d.Target!="dns","仅设置 DNS 时需选择解析器。");
+    if(!String.IsNullOrWhiteSpace(d.Dns))l.Dns.Add(d.DnsKey(),RoutedDns(d,p,e));
+    else Util.Require(d.Target!="dns"&&!d.DnsViaRoute,"请先选择解析器。");
    }
    // Named terminal inbounds take precedence over the command's own EXE.
    // Both paths use the same exceptions, site order and fallback.
@@ -222,7 +233,12 @@ namespace PureIP {
     var dns = cfg.dns || {};
     var policy = dns['nameserver-policy'] || {};
     Object.keys(layer.Dns).forEach(function (key) {
-      if(!Object.prototype.hasOwnProperty.call(policy,key)) policy[key] = layer.Dns[key];
+      var value = layer.Dns[key], at = value.indexOf('#');
+      if(at >= 0){
+        var target = value.slice(at+1);
+        if(known.indexOf(target)<0 || pinned[target]===false) value=value.slice(0,at)+'#REJECT';
+      }
+      if(!Object.prototype.hasOwnProperty.call(policy,key)) policy[key] = value;
     });
     dns['nameserver-policy'] = policy;
     cfg.dns = dns;

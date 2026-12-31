@@ -188,8 +188,9 @@ namespace PureIP {
      else{var v4=properties.GetIPv4Properties();if(v4==null)continue;index=v4.Index;}
      int bits;
      string note=ipv4==null?"仅 IPv6":routes.TryGetValue(index,out bits)?Describe(bits):"未读取到 IPv4 路由";
+     var selected=ipv4??ips[0];
      items.Add(new VpnSource{Title=nic.Name,Adapter=nic.Name,Owner=nic.Description,Source=label,Routes=note,Index=index,
-      Suggested=label!="虚拟网卡",Address=ipv4??ips[0],IPv6=ipv4==null,Binding=Identity("nic",nic.Id)});
+      Suggested=label!="虚拟网卡",Address=selected,IPv6=ipv4==null,Binding=Identity("nic",nic.Id)});
     }catch(NetworkInformationException){}
    }
    return items;
@@ -201,6 +202,15 @@ namespace PureIP {
     var hints=Hints(proxy,Environment.GetEnvironmentVariable("HTTP_PROXY"),Environment.GetEnvironmentVariable("HTTPS_PROXY"),Environment.GetEnvironmentVariable("ALL_PROXY"));
     var ports=Ports(Catalog.TcpListeners().Concat(Catalog.TcpListeners(true)),Catalog.ProcessPath,hints,engine,reserved);
     list.Items.AddRange(ports.OrderByDescending(x=>x.Hint!="").ThenBy(x=>x.Title).ThenBy(x=>x.Port));
+    var skip=new HashSet<int>(reserved.Concat(engine.Ports)){engine.Port,engine.HttpPort};
+    var names=ProcessTree.Names();
+    foreach(var group in Catalog.TcpListeners(false,true).Concat(Catalog.TcpListeners(true,true)).Where(x=>x.Local&&x.Port>0&&!skip.Contains(x.Port)).GroupBy(x=>SocketKey(x.Port,x.IPv6))){
+     if(group.Count()!=1)continue;
+     var item=group.Single();string name;
+     if(list.Items.Any(s=>s.Port==item.Port&&s.IPv6==item.IPv6)||!names.TryGetValue(item.Pid,out name))continue;
+     var service=Catalog.ServiceListener(item,name,engine);
+     if(service!=null&&Catalog.ProcessPath(item.Pid)=="")list.Items.Add(service);
+    }
    }catch{list.Warnings.Add("无法读取本机监听端口");}
    try{list.Items.AddRange(Adapters(engine.Device).OrderBy(x=>x.Title));}catch{list.Warnings.Add("无法读取网卡信息");}
    list.Clients=running.Select(Client).Where(s=>s!=""&&(engine.ServerPid==0||!Regex.IsMatch(s,@"(?i)^(verge-mihomo|clash-verge.*)$")))

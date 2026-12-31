@@ -13,7 +13,7 @@ using Map=System.Collections.Generic.Dictionary<string,object>;
 
 [assembly: AssemblyCompany("Chengxu · CX")]
 [assembly: AssemblyTitle("纯净ip配置器")]
-[assembly: AssemblyDescription("Windows 本地应用分流 · Clash Verge / Mihomo")]
+[assembly: AssemblyDescription("Windows 独立应用分流 · 本机 VPN 与终端代理")]
 [assembly: AssemblyProduct("纯净ip配置器")]
 
 
@@ -151,11 +151,11 @@ namespace PureIP {
  }
  public class DomainRule {
   public string Host="",Target="default",Dns="";
-  public bool Suffix=true;
+  public bool Suffix=true,DnsViaRoute=false;
   public string DnsKey(){return (Suffix?"+.":"")+Host;}
  }
  public class Plan {
-  public const int CurrentVersion=4;
+  public const int CurrentVersion=5;
   public int Version=CurrentVersion;
   public string Scope="keep",Default="follow";
   public List<ProgramRule> Programs=new List<ProgramRule>();

@@ -61,7 +61,9 @@ partial class Suite {
   Check(routes.Count==3&&routes[8]==1&&routes[9]==6&&routes[10]==0,"default, split /1, partial and invalid route distinction");
   Check(VpnDiscovery.RouteFlags(new byte[]{10,0,0,0}).Count==0,"truncated route list");
   var old=Util.Read<Plan>(@"{""Version"":3,""Locals"":[{""Kind"":""http"",""Name"":""existing"",""Port"":12345}]}").Upgrade();
-  Check(old.Version==4&&old.Locals.Single().Binding=="","v3 local route compatibility");
+  Check(old.Version==Plan.CurrentVersion&&old.Locals.Single().Binding=="","v3 local route compatibility");
+  var v4=Util.Read<Plan>(@"{""Version"":4,""Domains"":[{""Host"":""old.test"",""Dns"":""1.1.1.1""}]}").Upgrade();
+  Check(!v4.Domains.Single().DnsViaRoute&&v4.Domains.Single().Dns=="1.1.1.1","v4 resolver unchanged");
   var socks=LocalProxy.Parse("socks5://127.0.0.1:12345");
   var browser=Terminal.ForProgram(socks,@"C:\Apps\chrome.exe");
   Check(browser.Arguments.Contains("--proxy-server=socks5://127.0.0.1:12345")&&browser.EnvironmentVariables["ALL_PROXY"]=="socks5h://127.0.0.1:12345","browser and tool proxy formats");
@@ -109,15 +111,15 @@ partial class Suite {
   string before=Environment.GetEnvironmentVariable("HTTP_PROXY");
   foreach(var route in new[]{http,socks}){
    var extra=new[]{"--",curl,"--disable","--silent","--show-error","--fail","--max-time","4","http://vpn-fixture.invalid/"};
-   Check(Terminal.Execute(new[]{"--run","--vpn",route.Name}.Concat(extra).ToArray())==0,"favorite CLI without controller");
-   Check(Terminal.Execute(new[]{"--run","--proxy",LocalProxy.UriFor(route.Kind,route.Port)}.Concat(extra).ToArray())==0,"one-off CLI without controller");
+   Check(Terminal.Execute(new[]{"--run","--vpn",route.Name}.Concat(extra).ToArray())==1,"favorite CLI requires DNS");
+   Check(Terminal.Execute(new[]{"--run","--proxy",LocalProxy.UriFor(route.Kind,route.Port)}.Concat(extra).ToArray())==1,"one-off CLI requires DNS");
   }
   if(local.Length>5){
    var ipv6=LocalProxy.Identify(local[5],engine,"http");
    if(!Catalog.TcpListeners().Any(x=>x.Local&&x.Port==ipv6.Port))
     Check(LocalProxy.Parse("http://localhost:"+ipv6.Port).IPv6,"literal localhost picks the IPv6-only listener");
-   Check(ipv6.IPv6&&Terminal.Execute(new[]{"--run","--proxy",LocalProxy.UriFor(ipv6),"--",curl,"--disable","--silent","--show-error","--fail","--max-time","4","http://vpn-fixture.invalid/"})==0,"IPv6 real listener, verified proxy and CLI");
-   Console.WriteLine("PASS IPv6 loopback owner detection and curl");
+   Check(ipv6.IPv6&&Terminal.Execute(new[]{"--run","--proxy",LocalProxy.UriFor(ipv6),"--",curl,"--disable","--silent","--show-error","--fail","--max-time","4","http://vpn-fixture.invalid/"})==1,"IPv6 real listener, DNS preflight required");
+   Console.WriteLine("PASS IPv6 loopback owner detection and DNS requirement");
   }
   Check(before==Environment.GetEnvironmentVariable("HTTP_PROXY")&&!Directory.Exists(Profile.DirectoryPath),"parent and missing controller untouched");
   Console.WriteLine("PASS standalone discovery, HTTP proof, SOCKS5, owner change, web false positive, auth, favorite and direct CLI");
