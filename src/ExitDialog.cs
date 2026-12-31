@@ -14,7 +14,7 @@ namespace PureIP {
   string MeasureKey(string key){
    var leaf=ExitName(key);
    if(leaf.StartsWith("local:")){
-    var v=plan.Locals.FirstOrDefault(x=>x.Key()==leaf);if(v!=null)leaf+=v.Kind+"|"+v.Address();
+    var v=plan.Locals.FirstOrDefault(x=>x.Key()==leaf);if(v!=null)leaf+=v.Kind+"|"+v.Address()+"|"+v.Binding;
    }
    return (session==null?"":session.ConfigHash)+"|"+leaf;
   }
@@ -90,10 +90,10 @@ namespace PureIP {
    var row=Cols(103,-1);Put(row,Txt(caption,13,skin.Sub));
    Put(row,Para(value,13,skin.Ink),1);return MarginOf(row,0,7);
   }
-  internal void ShowReading(string key,Reading r){
+  internal void ShowReading(string key,Reading r,LocalRoute local=null){
    var pane=Stack(false);var q=r.Quality;
    var top=Cols(-1,0);
-   var address=Stack(false,Txt(NodeText(key)+"   /   "+r.Country+"   ·   "+r.At.ToString("HH:mm:ss"),12.5,skin.Sub),MarginOf(Para(r.Ip,r.Ip.Length>22?15:19,skin.Ink),0,4));
+   var address=Stack(false,Txt((local==null?NodeText(key):local.Name)+"   /   "+r.Country+"   ·   "+r.At.ToString("HH:mm:ss"),12.5,skin.Sub),MarginOf(Para(r.Ip,r.Ip.Length>22?15:19,skin.Ink),0,4));
    Put(top,MarginOf(address,0,0,10));
    var copy=IconButton("copy","复制出口 IP",()=>{Clipboard.SetText(r.Ip);Notify("出口 IP 已复制。");},33,skin.Nav);
    Put(top,copy,1);
@@ -115,8 +115,8 @@ namespace PureIP {
     if(q.Reasons.Count>0)pane.Children.Add(ResultLine("评分依据",String.Join("\n",q.Reasons)));
     if(partial)pane.Children.Add(MarginOf(Para((q.Historical?"含历史数据。":"")+(q.Incomplete?"部分检测未完成。":"")+"缺少标记不能说明没有风险。",12.5,skin.Warm),0,9));
     pane.Children.Add(MarginOf(Para("来源为 ipnet.coffee，分数越高表示其识别的风险越少。结果仅代表本次出口样本，不能保证网站可用或账号资格。",12),0,13));
-   }else pane.Children.Add(MarginOf(Para("本次仅通过 Cloudflare 核实了出口 IP 和地区。节点可能轮换出口，请在连接检查中核对实际链路。"),0,12));
-   Dialog(q==null?"出口 IP":"IP 纯净度",pane,Btn("重新检测",()=>ChooseCheck(key),"refresh"),Btn("完成",CloseDialog,null,true),516);
+   }else pane.Children.Add(MarginOf(Para("本次仅通过 Cloudflare 核实了出口 IP 和地区。出口可能随连接变化。"),0,12));
+   Dialog(q==null?"出口 IP":"IP 纯净度",pane,Btn("重新检测",()=>{if(local==null)ChooseCheck(key);else LocalCheck(local,true);},"refresh"),Btn("完成",CloseDialog,null,true),516);
   }
  }
 }

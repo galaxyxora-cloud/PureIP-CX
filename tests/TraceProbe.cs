@@ -5,6 +5,7 @@ using System.Linq;
 using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
+using System.Net.NetworkInformation;
 using System.Net.Security;
 using System.Threading.Tasks;
 using System.Security.Authentication;
@@ -54,6 +55,71 @@ namespace PureIP {
    throw new IOException();
   }
   static void Write(Stream s,string value){byte[] bytes=Util.U8.GetBytes(value);s.Write(bytes,0,bytes.Length);}
+  static void Standalone(TcpListener listener,X509Certificate2 cert){
+   int port=((IPEndPoint)listener.LocalEndpoint).Port;
+   var lo=NetworkInterface.GetAllNetworkInterfaces().First(n=>n.NetworkInterfaceType==NetworkInterfaceType.Loopback);
+   var adapter=new VpnSource{Address=IPAddress.Loopback,Index=lo.GetIPProperties().GetIPv4Properties().Index};
+   using(var failed=new TcpClient(AddressFamily.InterNetwork)){
+    bool rejected=false;
+    try{ExitTest.BindInterface(failed,new VpnSource());}catch(InvalidOperationException){rejected=true;}
+    Util.Require(rejected&&!failed.Client.IsBound,"unbound route refused");
+   }
+   if(Socket.OSSupportsIPv6&&lo.Supports(NetworkInterfaceComponent.IPv6)){
+    var v6=new VpnSource{Address=IPAddress.IPv6Loopback,Index=lo.GetIPProperties().GetIPv6Properties().Index};
+    var echo=new TcpListener(IPAddress.IPv6Loopback,0);
+    try{
+     echo.Start();
+     using(var client=new TcpClient(AddressFamily.InterNetworkV6)){
+      ExitTest.BindInterface(client,v6);client.Connect((IPEndPoint)echo.LocalEndpoint);
+      using(var peer=echo.AcceptTcpClient()){
+       Util.Require(((IPEndPoint)peer.Client.RemoteEndPoint).Address.Equals(v6.Address),"bound IPv6 address");
+      }
+     }
+     Console.WriteLine("PASS IPv6 Windows interface binding");
+    }finally{echo.Stop();}
+   }
+   foreach(string kind in new[]{"http","socks5","direct"}){
+    bool quality=kind!="http";
+    var server=Task.Run(()=>{
+     using(var c=listener.AcceptTcpClient()){
+      c.SendTimeout=c.ReceiveTimeout=6000;var net=c.GetStream();
+      if(kind=="http"){
+       Util.Require(Header(net).StartsWith("CONNECT probe.invalid:443 "),"standalone HTTP host");
+       Write(net,"HTTP/1.1 200 Connection established\r\n\r\n");
+      }else if(kind=="socks5"){
+       var binary=new BinaryReader(net);
+       Util.Require(binary.ReadBytes(3).SequenceEqual(new byte[]{5,1,0}),"SOCKS5 no-auth");
+       net.Write(new byte[]{5,0},0,2);
+       Util.Require(binary.ReadBytes(4).SequenceEqual(new byte[]{5,1,0,3}),"SOCKS5 remote name");
+       Util.Require(Encoding.ASCII.GetString(binary.ReadBytes(binary.ReadByte()))=="probe.invalid"&&binary.ReadByte()==1&&binary.ReadByte()==187,"SOCKS5 target and port");
+       net.Write(new byte[]{5,0,0,3,2,111,107,0,1},0,9);
+      }
+      using(var tls=new SslStream(net,false)){
+       tls.AuthenticateAsServer(cert,false,SslProtocols.Tls12,false);
+       var request=Header(tls);
+       Util.Require(request.StartsWith(quality?"GET /api/v1/ip?locale=zh HTTP/1.1\r\nHost: ipnet.coffee\r\n":"GET /cdn-cgi/trace HTTP/1.1\r\nHost: www.cloudflare.com\r\n")&&!request.Contains("Authorization"),"expected standalone request");
+       string content=quality?"{\"ip\":\"203.0.113.74\",\"score\":84}":"ip=203.0.113.74\nloc=JP\n";
+       Write(tls,"HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: "+content.Length+"\r\n\r\n"+content);
+      }
+     }
+    });
+    using(var tcp=kind=="direct"?new TcpClient(AddressFamily.InterNetwork):LocalProxy.Open(port,Process.GetCurrentProcess().Id,6000)){
+     tcp.ReceiveTimeout=tcp.SendTimeout=6000;
+     if(kind=="direct"){
+      ExitTest.BindInterface(tcp,adapter);
+      tcp.Connect(IPAddress.Loopback,port);
+      Util.Require(((IPEndPoint)tcp.Client.LocalEndPoint).Address.Equals(adapter.Address),"pinned interface");
+     }else LocalProxy.Tunnel(tcp.GetStream(),kind,"probe.invalid",443);
+     using(var tls=new SslStream(tcp.GetStream(),false,(s,remote,chain,errors)=>remote!=null&&remote.GetRawCertData().SequenceEqual(cert.RawData))){
+      tls.AuthenticateAsClient("probe.invalid",null,SslProtocols.Tls12,false);
+      var r=ExitTest.Fetch(tls,quality);
+      Util.Require(r.Ip=="203.0.113.74"&&(quality?r.Quality.Score==84:r.Country=="JP"),"standalone IP result");
+     }
+    }
+    server.GetAwaiter().GetResult();
+   }
+   Console.WriteLine("PASS standalone TLS on loopback using HTTP CONNECT, SOCKS5 domain and Windows interface binding");
+  }
   // A temporary, pinned certificate on the fixture only. The server never
   // forwards a request. No external DNS, network, or machine trust changes.
   static void Fixture(string binary){
@@ -69,6 +135,8 @@ namespace PureIP {
      // .NET Framework Schannel needs a key container for server credentials.
      // Import transiently and dispose it, with no trust store or PersistKeySet.
      using(var cert=new X509Certificate2(generated.Export(X509ContentType.Pfx))){
+      Standalone(listener,cert);
+      if(binary==null)return;
       string outbound="- name: isolated\n  type: http\n  server: 127.0.0.1\n  port: "+((IPEndPoint)listener.LocalEndpoint).Port+"\n";
       var result=ExitTest.Run(outbound,"isolated",binary,(port,auth,api,name)=>{
        foreach(int status in new[]{200,429,302}){
@@ -117,6 +185,7 @@ namespace PureIP {
    Console.OutputEncoding=Encoding.UTF8;
    try{
     QualityChecks();
+    if(args.Length==1&&args[0]=="standalone"){Fixture(null);return 0;}
     if(args.Length==2&&args[0]=="fixture"){Fixture(args[1]);return 0;}
     var simulated=Reading.Parse("fl=test\nip=2001:db8::1\nloc=JP\n");
     Util.Require(simulated.Country=="JP"&&simulated.Ip=="2001:db8::1","IPv6 parse");

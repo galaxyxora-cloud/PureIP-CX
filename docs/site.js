@@ -13,17 +13,22 @@ function choose(selector, apply) {
   });
 }
 
-choose('[data-skin]', button => {
+function renderPreview() {
+  const button = $('[data-skin][aria-pressed=true]');
   const theme = button.dataset.skin;
   const name = button.textContent.trim();
+  const local = $('[data-screen][aria-pressed=true]').dataset.screen === 'local';
+  const file = (local ? '独立模式-' : '') + name + '.png';
   document.documentElement.dataset.theme = theme;
   $('meta[name="theme-color"]').content = themeColors[theme];
   $('#brand').src = 'cx-' + theme + '.png';
   $('link[rel="icon"]').href = $('#brand').src;
-  $('#preview').alt = name + '主题的应用分流界面，显示示例线路';
-  $('#preview').src = name + '.png';
-  $('#full').href = name + '.png';
-});
+  $('#preview').alt = name + (local ? '主题的独立模式，显示示例代理、收藏和 VPN 网卡' : '主题的应用分流界面，显示示例线路');
+  $('#preview').src = file;
+  $('#full').href = file;
+}
+choose('[data-skin]', renderPreview);
+choose('[data-screen]', renderPreview);
 
 function updateRoute(){
   const node = $('[data-node][aria-pressed=true]').dataset.node;

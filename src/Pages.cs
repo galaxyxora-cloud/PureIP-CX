@@ -37,7 +37,7 @@ namespace PureIP {
    var list=ListBody(g);
    list.Children.Add(MarginOf(Choice(plan.Friendly(plan.Default),Resolved("default"),()=>ChooseRoute(plan.Default,key=>{plan.Default=key;Changed();},false,false),true,"link"),0,0,4));
    list.Children.Add(Label("本地 VPN  ·  "+plan.Locals.Count));
-   if(plan.Locals.Count==0)list.Children.Add(MarginOf(Choice("接入已启动的 VPN","支持本机 SOCKS5、HTTP 代理和已连接的 VPN 网卡",()=>EditLocal(null),false,"laptop"),0,0,4));
+   list.Children.Add(MarginOf(Choice("识别本机出口","从正在运行的代理进程或已连接的虚拟网卡中选择",()=>{page=VpnPage;Draw();},false,"search"),0,0,4,6));
    foreach(var v in plan.Locals){
     list.Children.Add(MarginOf(Choice(v.Name,LocalDescription(v)+(plan.Uses(v.Key())?"   ·   使用中":""),()=>EditLocal(v),false,"laptop"),0,0,4,6));
    }
@@ -69,8 +69,8 @@ namespace PureIP {
     pane.Children.Add(Label("接入方式"));
     pane.Children.Add(AlignLeft(Segments(new[]{"SOCKS5","HTTP","VPN 网卡"},Array.IndexOf(types,v.Kind),i=>{v.Kind=types[i];show();},113,39)));
     if(v.Kind=="direct"){
-     var available=Catalog.Adapters(engine.Device);
-     var label=Cols(-1,0);Put(label,Label("已连接网卡"));Put(label,IconButton("refresh","刷新网卡",show),1);
+     var available=vpns.Items.Where(x=>x.IsAdapter).Select(x=>x.Adapter).ToList();
+     var label=Cols(-1,0);Put(label,Label("已连接虚拟网卡"));Put(label,IconButton("refresh","刷新网卡",()=>{var wait=dialog;RefreshVpns(()=>{if(wait==dialog)show();});}),1);
      pane.Children.Add(label);
      if(available.Count==0)pane.Children.Add(Para("请先连接 VPN，然后刷新。"));
      foreach(var nic in available){string k=nic;pane.Children.Add(MarginOf(Choice(nic,"",()=>{v.Adapter=k;show();},k==v.Adapter),0,0,4,5));}
@@ -79,20 +79,22 @@ namespace PureIP {
      TextBox field;
      pane.Children.Add(Label("本机监听端口"));
      var row=Cols(130,-1);
-     Put(row,Txt("127.0.0.1  :",14,skin.Sub,true));Put(row,Input(port,out field),1);
+     Put(row,Txt(v.IPv6?"[::1]  :":"127.0.0.1  :",14,skin.Sub,true));Put(row,Input(port,out field),1);
      field.TextChanged+=(o,e)=>port=field.Text.Trim();
      pane.Children.Add(row);
-     var candidates=IPGlobalProperties.GetIPGlobalProperties().GetActiveTcpListeners().Where(x=>x.Address.Equals(System.Net.IPAddress.Loopback)||x.Address.Equals(System.Net.IPAddress.Any)).Select(x=>x.Port).Distinct().Where(n=>new[]{1080,1081,10808,10809,10810,2080,2081,7890,7891,7897,8080,9090,10080}.Contains(n)&&!engine.Ports.Contains(n)).Take(5).ToList();
+     var candidates=vpns.Suggested.Where(x=>!x.IsAdapter&&x.IPv6==v.IPv6).Select(x=>x.Port).Take(4).ToList();
      if(candidates.Count>0){
-      var chips=Stack(true,Txt("已监听",12,skin.Sub));
+      var chips=Stack(true,Txt("候选端口",12,skin.Sub));
       foreach(int n in candidates){int value=n;chips.Children.Add(MarginOf(Btn(n.ToString(),()=>field.Text=value.ToString()),5));}
       pane.Children.Add(MarginOf(chips,0,9));
      }
      pane.Children.Add(MarginOf(Para("仅接入本机免认证代理。为避免 UDP 回落到其他线路，此出口会阻止匹配的公网 UDP，支持 TCP 的应用可使用该线路。",12),0,10));
     }
-    var message=MarginOf(Para("测试仅检查本机连接，不会请求外部网站。",12.5),0,9);
+    var message=MarginOf(Para("测试和保存只验证选中的入口。HTTP 需支持本机回环。",12.5),0,9);
     Action parse=()=>{
      if(v.Kind!="direct")Util.Require(Int32.TryParse(port,out v.Port)&&v.Port>0&&v.Port<=65535,"输入 1 到 65535 的端口号。");
+     if(old!=null&&!VpnBook.SameEndpoint(old,v))v.Binding="";
+     else if(old!=null)v.Binding=old.Binding;
     };
     var test=Btn("测试连接",()=>{
      parse();message.Text="检测中…";message.Foreground=skin.Sub;
@@ -101,11 +103,20 @@ namespace PureIP {
     pane.Children.Add(AlignLeft(MarginOf(test,0,16)));pane.Children.Add(message);
     var remove=old==null?null:Btn("移除",()=>{Util.Require(!plan.Uses(old.Key()),"还有应用或默认线路使用此出口，请先更换线路。");plan.Locals.Remove(old);Changed();});
     Dialog(old==null?"添加本地 VPN":"编辑本地 VPN",pane,remove,Btn("保存出口",()=>{
-     parse();Catalog.Test(v,engine,false);
+     parse();
      if(v.Name=="")v.Name=LocalDescription(v);
      Util.Require(v.Name.Length<=64&&!plan.Locals.Any(x=>x!=old&&Util.Same(x.Name,v.Name)),"请输入唯一的名称，最多 64 个字符。");
-     if(old==null)plan.Locals.Add(v);else plan.Locals[plan.Locals.IndexOf(old)]=v;
-     Changed();
+     Util.Require(!plan.Locals.Any(x=>x!=old&&VpnBook.SameEndpoint(x,v)),"该出口已接入，请编辑原记录。");
+     var e=engine;
+     WorkOnVpn("核对本机出口","正在验证接入方式与来源…",()=>{
+      var live=Catalog.VerifyLocal(v,e);
+      if(!live.IsAdapter)LocalProxy.Check(v,live.Pid);
+      return live.Binding;
+     },identity=>{
+      v.Binding=identity;
+      if(old==null)plan.Locals.Add(v);else plan.Locals[plan.Locals.IndexOf(old)]=v;
+      Changed();
+     },show);
     },"check",true),510);
    };show();
   }

@@ -5,10 +5,10 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="theme-color" content="#091425">
   <meta name="color-scheme" content="dark light">
-  <meta name="description" content="纯净ip配置器为 Windows 应用分别选择 Clash 策略组、固定节点和本地 VPN。支持专属域名规则、终端代理、IP 纯净度和历史恢复。">
+  <meta name="description" content="在 Windows 上识别本机代理和 VPN 网卡，独立启动应用、终端和检测出口。连接 Clash Verge Rev 后，可按应用与域名选择节点。">
   <meta property="og:title" content="纯净ip配置器 · PureIP CX">
-  <meta property="og:description" content="按应用和域名选线路，让终端命令跟随编辑器，按需检查出口 IP 纯净度。">
-  <meta property="og:image" content="https://galaxyxora-cloud.github.io/PureIP-CX/午夜蓝.png">
+  <meta property="og:description" content="识别本机代理和 VPN 网卡，让应用和终端使用指定出口，按需检查 IP 纯净度。">
+  <meta property="og:image" content="https://galaxyxora-cloud.github.io/PureIP-CX/独立模式-午夜蓝.png">
   <title>纯净ip配置器 · PureIP CX for Windows</title>
   <link rel="icon" href="cx-2.png" type="image/png">
   <link rel="stylesheet" href="site.css">
@@ -34,19 +34,23 @@
   <main id="top">
     <section class="hero wrap">
       <div class="intro">
-        <a class="version" href="https://github.com/galaxyxora-cloud/PureIP-CX/releases/tag/v2.2.0"><i></i> PUREIP CX <span>/</span> v2.2.0</a>
+        <a class="version" href="https://github.com/galaxyxora-cloud/PureIP-CX/releases/tag/v2.3.0"><i></i> PUREIP CX <span>/</span> v2.3.0</a>
         <h1>每个应用，<br><em>各走各的线路。</em></h1>
-        <p>让 Chrome 按域名分流，让终端命令跟随 Cursor 的固定节点。需要核对出口时，手动查看 IP 纯净度。</p>
+        <p>选择本机代理，启动应用或终端，核对出口 IP。接入 Clash 后，还能给同一个应用的不同网站指定节点。</p>
         <div class="buttons">
-          <a class="cta primary" href="https://github.com/galaxyxora-cloud/PureIP-CX/releases/download/v2.2.0/PureIP-CX-2.2.0-Setup.exe"><svg aria-hidden="true"><use href="#download"/></svg>下载 Windows 安装版</a>
-          <a class="cta secondary" href="https://github.com/galaxyxora-cloud/PureIP-CX/releases/download/v2.2.0/PureIP-CX-2.2.0-Portable.zip">便携版 ZIP</a>
+          <a class="cta primary" href="https://github.com/galaxyxora-cloud/PureIP-CX/releases/download/v2.3.0/PureIP-CX-2.3.0-Setup.exe"><svg aria-hidden="true"><use href="#download"/></svg>下载 Windows 安装版</a>
+          <a class="cta secondary" href="https://github.com/galaxyxora-cloud/PureIP-CX/releases/download/v2.3.0/PureIP-CX-2.3.0-Portable.zip">便携版 ZIP</a>
         </div>
-        <p class="platform">Windows 10 / 11　·　需要 Clash Verge Rev</p>
-        <a class="textlink" href="https://github.com/galaxyxora-cloud/PureIP-CX/releases/tag/v2.2.0">查看版本说明与 SHA-256 校验值 <svg aria-hidden="true"><use href="#up"/></svg></a>
+        <p class="platform">Windows 10 / 11 · .NET Framework 4.8 · 可独立运行</p>
+        <a class="textlink" href="https://github.com/galaxyxora-cloud/PureIP-CX/releases/tag/v2.3.0">查看版本说明与 SHA-256 校验值 <svg aria-hidden="true"><use href="#up"/></svg></a>
       </div>
       <figure>
-        <a id="full" href="午夜蓝.png" aria-label="打开原尺寸界面截图">
-          <img id="preview" src="午夜蓝.png" width="1120" height="785" alt="午夜蓝主题的应用分流界面，显示示例线路">
+        <div class="selector screen-toggle" role="group" aria-label="切换预览界面">
+          <button data-screen="local" aria-pressed="true">本机 VPN</button>
+          <button data-screen="apps" aria-pressed="false">应用分流</button>
+        </div>
+        <a id="full" href="独立模式-午夜蓝.png" aria-label="打开原尺寸界面截图">
+          <img id="preview" src="独立模式-午夜蓝.png" width="1120" height="785" alt="午夜蓝主题的独立模式，显示示例代理、收藏和 VPN 网卡">
         </a>
         <figcaption aria-label="预览配色">
           <button data-skin="2" aria-pressed="true"><img src="cx-2.png" alt="">午夜蓝</button>
@@ -87,19 +91,22 @@
     </section>
     <section class="wrap block" id="guide">
       <div class="label">使用指南</div>
-      <h2>从选应用到核对出口</h2>
-      <p>先打开 Clash Verge Rev，选择订阅并启用规则模式。需要接管不使用系统代理的流量时，请检查 TUN。</p>
+      <h2>从识别 VPN 到核对出口</h2>
+      <p>先连接自己的 VPN 客户端。配置器会列出本机代理和已连接的虚拟网卡，识别时不会请求外部网站。</p>
       <ol>
-        <li><span>01</span><h3>给应用选线路</h3><p>点「选线路」固定节点或跟随策略组。点「规则」为同一应用的不同网站分配出口。</p><a class="textlink" href="固定节点.png">查看节点选择 <svg aria-hidden="true"><use href="#up"/></svg></a></li>
-        <li><span>02</span><h3>让命令跟随应用</h3><p>在应用详情启用专属终端，预览 YAML 并应用。再从「终端代理」打开 PowerShell 或 CMD。</p><a class="textlink" href="终端代理.png">查看终端代理 <svg aria-hidden="true"><use href="#up"/></svg></a></li>
-        <li><span>03</span><h3>核对出口</h3><p>建立新连接，在「连接检查」核对实际链路。点盾牌可单独查看出口的评分、网络类型和黑名单记录。</p><a class="textlink" href="IP纯净度.png">查看示例检测结果 <svg aria-hidden="true"><use href="#up"/></svg></a></li>
+        <li><span>01</span><h3>找到本机出口</h3><p>打开「本机 VPN」并重新识别。没看到客户端时，按进程名、PID 或端口查找。选中代理后再验证协议。</p><a class="textlink" href="本机VPN.png">查看识别界面 <svg aria-hidden="true"><use href="#up"/></svg></a></li>
+        <li><span>02</span><h3>选择应用或终端</h3><p>验证通过后，可启动支持代理设置的应用、PowerShell 或 CMD。收藏常用出口，下次按名称使用。</p><a class="textlink" href="使用本机出口.png">查看可用操作 <svg aria-hidden="true"><use href="#up"/></svg></a></li>
+        <li><span>03</span><h3>核对出口</h3><p>点「IP 纯净度」选择仅查 IP 或查询评分。只有虚拟网卡时，可以绑定网卡检测，内网专用隧道可能无法访问公网。</p><a class="textlink" href="IP纯净度.png">查看示例检测结果 <svg aria-hidden="true"><use href="#up"/></svg></a></li>
       </ol>
       <div class="faq">
+        <details open><summary>没有 Clash 也能用吗？</summary><p>可以。未接入 Clash 时会进入独立模式。免认证的 HTTP 或 SOCKS5 本机代理可供新进程使用。普通应用需要支持代理环境变量，已运行的应用请先完全退出。只有 VPN 网卡时，独立模式支持出口检测，无法生成终端代理地址。<a class="textlink" href="独立终端.png">查看独立终端</a></p></details>
+        <details><summary>怎样让指定应用每次都走同一条线路？</summary><p>连接 Clash Verge Rev 并切换到规则模式，确认流量由 Mihomo 接管。在应用行点「选线路」选择固定节点、策略组或本地 VPN，预览 YAML 后应用。需要命令跟随应用时，在应用详情中开启专属终端并应用。<a class="textlink" href="终端代理.png">查看专属终端</a></p></details>
+        <details><summary>为什么识别到客户端，却没有可用的代理？</summary><p>客户端可能只建立了隧道，或没有开放本机代理。可在客户端查找 HTTP 或 SOCKS5 端口，再点「手动接入」。HTTP 入口需支持到本机的 CONNECT，SOCKS5 需支持免认证握手。配置器不会自动连接 VPN 或更改系统代理。</p></details>
         <details><summary>固定节点就能固定 IP 吗？</summary><p>固定的是节点名称，服务商可能轮换出口。选「仅查 IP」会访问 Cloudflare，选「测纯净度」会通过该线路访问 ipnet.coffee。服务方会看到出口 IP。免费纯净度接口限个人、测试与非商业用途。评分仅供参考。</p></details>
         <details><summary>如何只给一个网站指定节点？</summary><p>在应用行点「规则」，添加域名并选线路。精确域名优先于同名后缀，未匹配的请求默认直连，也可以单独指定线路或拦截。<a class="textlink" href="专属规则.png">查看专属规则</a></p></details>
         <details><summary>切换主题后桌面图标没有变化？</summary><p>从桌面快捷方式打开对应安装版，到「设置与外观」点「刷新图标」或「修复图标」。其他安装的快捷方式、自己改过的快捷方式和 EXE 文件图标不会被覆盖。</p></details>
-        <details><summary>配置器需要一直运行吗？</summary><p>不需要。保持 Clash 运行即可。配置器不会安装常驻服务，进程树只在打开检查窗口或主动刷新时读取。已有连接可能保持先前的线路。</p></details>
-        <details><summary>装在哪里，怎样恢复？</summary><p>安装器优先建议非系统 D 盘，也能选择其他目录。应用前会保存历史方案。若要卸载，请先到「历史备份」撤除托管规则并应用，然后关闭软件。</p></details>
+        <details><summary>配置器需要一直运行吗？</summary><p>不需要。请保持所选的 VPN 客户端运行，使用持续分流时也要保持 Clash 运行。配置器不会安装常驻服务。已有连接可能保持先前的线路。</p></details>
+        <details><summary>装在哪里，怎样恢复？</summary><p>安装器优先建议非系统 D 盘，也能选择其他目录。应用前会保存历史方案。如果启用过托管规则，卸载前请先到「历史备份」撤除托管规则并应用。</p></details>
         <details><summary>兼容哪些环境？</summary><p>已在 Windows 10 22H2 x64、.NET Framework 4.8、Clash Verge Rev 2.6.0 和 Mihomo v1.19.35 上验证。Windows 11 尚未实机验证。安装包未做代码签名，下载后请核对发布页的 SHA-256。</p></details>
       </div>
     </section>

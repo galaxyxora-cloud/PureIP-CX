@@ -5,10 +5,7 @@ using System.IO;
 using System.Linq;
 using System.Diagnostics;
 using System.Text.RegularExpressions;
-using System.Net.NetworkInformation;
-using System.Net;
 using System.Runtime.InteropServices;
-using System.Net.Sockets;
 using System.Text;
 
 namespace PureIP {
@@ -21,6 +18,24 @@ namespace PureIP {
   [DllImport("kernel32.dll",SetLastError=true)]internal static extern IntPtr OpenProcess(int access,bool inherit,int id);
   [DllImport("kernel32.dll",CharSet=CharSet.Unicode,SetLastError=true)]internal static extern bool QueryFullProcessImageName(IntPtr p,int flags,StringBuilder buffer,ref int length);
   [DllImport("kernel32.dll")]internal static extern bool CloseHandle(IntPtr handle);
+  [DllImport("kernel32.dll",CharSet=CharSet.Unicode,SetLastError=true)]
+  static extern uint GetFinalPathNameByHandle(Microsoft.Win32.SafeHandles.SafeFileHandle file,StringBuilder text,uint length,uint flags);
+  // Use the same resolved Win32 path that the listener and process snapshots
+  // report, even when a file was selected through a directory junction.
+  internal static string LaunchPath(string path){
+   const string invalid="请指定本机固定磁盘上的 EXE 文件。";
+   Util.Require(!String.IsNullOrWhiteSpace(path)&&Regex.IsMatch(path,@"^[a-zA-Z]:\\")&&Util.Same(Path.GetExtension(path),".exe")&&
+    new DriveInfo(path.Substring(0,1)).DriveType==DriveType.Fixed,invalid);
+   var output=new StringBuilder(32768);
+   using(var file=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.ReadWrite|FileShare.Delete)){
+    uint n=GetFinalPathNameByHandle(file.SafeFileHandle,output,(uint)output.Capacity,0);
+    Util.Require(n>4&&n<output.Capacity&&output.ToString(0,4)==@"\\?\",invalid);
+   }
+   var resolved=output.ToString().Substring(4);
+   Util.Require(Regex.IsMatch(resolved,@"^[a-zA-Z]:\\")&&new DriveInfo(resolved.Substring(0,1)).DriveType==DriveType.Fixed&&
+    Util.Same(Path.GetExtension(resolved),".exe")&&resolved.IndexOf(':',2)<0,invalid);
+   return resolved;
+  }
   internal static string ProcessPath(int id){
    var h=OpenProcess(0x1000,false,id);if(h==IntPtr.Zero)return "";
    try{
@@ -148,59 +163,69 @@ namespace PureIP {
   }
   [DllImport("iphlpapi.dll")]
   static extern uint GetExtendedTcpTable([Out] byte[] data,ref int size,bool order,int family,int tableClass,uint reserved);
-  public static int ListenerPid(int port,bool onlyLoopback=false){
-   // AF_INET, TCP_TABLE_OWNER_PID_LISTENER; read the bound IPv4 address
-   // and port, never guess ownership from just a process name.
-   int size=0;byte[] data=null;var owners=new HashSet<int>();
+  internal sealed class Listener {
+   internal int Port,Pid,Address;
+   internal bool IPv6;
+   internal bool Local{get{return Address==0||Address==0x0100007F;}}
+  }
+  internal static List<Listener> TcpListeners(bool ipv6=false){
+   // TCP_TABLE_OWNER_PID_LISTENER, filtered by address family. Only the
+   // wildcard and loopback address are ever eligible for this application.
+   int size=0;byte[] data=null;var result=new List<Listener>();
    for(int i=0;i<4;i++){
-    var status=GetExtendedTcpTable(data,ref size,false,2,3,0);
+    var status=GetExtendedTcpTable(data,ref size,false,ipv6?23:2,3,0);
     if(status==122&&size>0&&size<16777216){data=new byte[size];continue;}
-    if(status!=0||data==null||data.Length<4)return 0;
+    if(status!=0||data==null||data.Length<4)return result;
     int count=BitConverter.ToInt32(data,0);
-    if(count>(data.Length-4)/24)return 0;
-    for(int row=0,k=4;row<count;row++,k+=24){
+    int stride=ipv6?56:24;
+    if(count<0||count>(data.Length-4)/stride)return result;
+    for(int row=0,k=4;row<count;row++,k+=stride){
+     int off=k+(ipv6?20:8);
      int address=BitConverter.ToInt32(data,k+4);
-     if(data[k+8]*256+data[k+9]!=port)continue;
-     if(onlyLoopback&&address!=0x0100007F)return 0;
-     if(address==0||address==0x0100007F)owners.Add(BitConverter.ToInt32(data,k+20));
+     if(ipv6){
+      bool local=true;for(int b=0;b<15;b++)if(data[k+b]!=0){local=false;break;}
+      address=!local?-1:data[k+15]==0?0:data[k+15]==1?0x0100007F:-1;
+     }
+     result.Add(new Listener{Address=address,IPv6=ipv6,Port=data[off]*256+data[off+1],Pid=BitConverter.ToInt32(data,k+stride-4)});
     }
     break;
    }
-   return owners.Count==1?owners.Single():0;
+   return result;
   }
-  public static string ListenerOwner(int port){int pid=ListenerPid(port);return pid>0?ProcessPath(pid):"";}
-  public static List<string> Adapters(string device){
-   return NetworkInterface.GetAllNetworkInterfaces().Where(n=>n.OperationalStatus==OperationalStatus.Up&&n.NetworkInterfaceType!=NetworkInterfaceType.Loopback&&!Util.Same(n.Name,device)&&!Regex.IsMatch(n.Name+" "+n.Description,@"(?i)\b(meta|mihomo|clash|loopback|filter|scheduler)\b|内核调试")&&(n.NetworkInterfaceType==NetworkInterfaceType.Ppp||n.NetworkInterfaceType==NetworkInterfaceType.Tunnel||(int)n.NetworkInterfaceType==53||Regex.IsMatch(n.Name+" "+n.Description,@"(?i)vpn|wireguard|wintun|zerotier|tailscale|anyconnect|fortinet|nordlynx|tap-windows|tunnel|虚拟专用"))&&n.GetIPProperties().UnicastAddresses.Count>0)
-     .Select(n=>n.Name).Distinct().ToList();
+  public static int ListenerPid(int port,bool onlyLoopback=false,bool ipv6=false){
+   var matches=TcpListeners(ipv6).Where(x=>x.Port==port).ToList();
+   if(onlyLoopback&&matches.Any(x=>x.Address!=0x0100007F))return 0;
+   var owners=matches.Where(x=>x.Local).Select(x=>x.Pid).Distinct().ToArray();
+   return owners.Length==1?owners[0]:0;
+  }
+  public static string ListenerOwner(int port,bool ipv6=false){int pid=ListenerPid(port,false,ipv6);return pid>0?ProcessPath(pid):"";}
+  internal static bool AllowedProvider(string path,Engine e,int pid){
+   if(pid<=4||pid==e.ServerPid||String.IsNullOrEmpty(path))return false;
+   if(Regex.IsMatch(Path.GetFileName(path),@"(?i)^clash-verge(?:-service)?\.exe$"))return false;
+   // A second, independent Mihomo can be a provider, never the controller
+   // receiving this subscription. Match the actual port owner, not its brand.
+   return !Blocked(path)||Regex.IsMatch(Path.GetFileName(path),@"(?i)^(?:verge-mihomo|mihomo(?:-.*)?|clash(?:-.*)?)\.exe$");
+  }
+  internal static VpnSource VerifyLocal(LocalRoute l,Engine e){
+   if(l.Kind=="direct"){
+    var adapter=VpnDiscovery.Adapters(e.Device).FirstOrDefault(x=>x.Matches(l));
+    Util.Require(adapter!=null,"网卡已断开或标识已变化。请连接 VPN，再到「本机 VPN」重新选择。");
+    return adapter;
+   }
+   Util.Require(l.Kind=="http"||l.Kind=="socks5","不支持的本机代理协议。");
+   Util.Require(l.Port>0&&l.Port<=65535&&!e.Ports.Contains(l.Port)&&e.Port!=l.Port&&e.HttpPort!=l.Port,"端口无效或与当前内核端口冲突。");
+   var pid=ListenerPid(l.Port,false,l.IPv6);string path=pid==0?"":ProcessPath(pid);
+   Util.Require(AllowedProvider(path,e,pid),"未找到可用的本机监听进程。请检查客户端是否开启，且端口不属于当前内核。");
+   var live=new VpnSource{Port=l.Port,IPv6=l.IPv6,Pid=pid,Owner=Path.GetFileName(path),Title=Path.GetFileNameWithoutExtension(path),Binding=VpnDiscovery.Identity("exe",path)};
+   Util.Require(live.Matches(l),"端口已由其他程序监听。请到「本机 VPN」核对后重新选择。");
+   return live;
   }
   public static string Test(LocalRoute l,Engine e,bool speak){
-   if(l.Kind=="direct"){
-    Util.Require(Adapters(e.Device).Contains(l.Adapter),"所选网卡未连接。请先启动本地 VPN，再刷新网卡列表。");
-    return "网卡已连接";
-   }
-   Util.Require(l.Port>0&&l.Port<=65535&&!e.Ports.Contains(l.Port),"端口无效或与 Clash 自身端口冲突，可能造成代理回环。");
-   Util.Require(l.Kind=="http"||l.Kind=="socks5","不支持的本机代理协议。");
-   var owner=ListenerOwner(l.Port);
-   if(owner!="")Util.Require(!Blocked(owner),"该端口由 Clash 或其他系统组件占用，请选择独立 VPN 的本机端口。");
-   if(!speak){
-    Util.Require(IPGlobalProperties.GetIPGlobalProperties().GetActiveTcpListeners().Any(a=>a.Port==l.Port&&(a.Address.Equals(IPAddress.Loopback)||a.Address.Equals(IPAddress.Any))),"本机端口 "+l.Port+" 尚未监听，请先启动对应 VPN 的代理服务。");
-    return "端口正在监听";
-   }
-   try{
-    using(var c=new TcpClient(AddressFamily.InterNetwork)){
-     c.ReceiveTimeout=1800;c.SendTimeout=1800;
-     var ar=c.BeginConnect(IPAddress.Loopback,l.Port,null,null);
-     using(var h=ar.AsyncWaitHandle){if(!h.WaitOne(1500))throw new TimeoutException();}
-     c.EndConnect(ar);
-     using(var s=c.GetStream()){
-      byte[] msg=l.Kind=="socks5"?new byte[]{5,1,0}:Encoding.ASCII.GetBytes("OPTIONS * HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");
-      s.Write(msg,0,msg.Length);
-      if(l.Kind=="socks5"){Util.Require(s.ReadByte()==5&&s.ReadByte()==0,"端口未接受免认证 SOCKS5。");return "SOCKS5 握手成功";}
-      byte[] pre=new byte[12];for(int i=0;i<12;i++){var ch=s.ReadByte();if(ch<0)break;pre[i]=(byte)ch;}
-      var status=Encoding.ASCII.GetString(pre);Util.Require(status.StartsWith("HTTP/")&&!status.EndsWith("407"),"没有收到可用的 HTTP 回应。");return "HTTP 端口已响应，未测试外网";
-     }
-    }
-   }catch(InvalidOperationException){throw;}catch{throw new InvalidOperationException("无法连接本机端口，请确认代理软件已启动且协议、端口匹配。");}
+   var live=VerifyLocal(l,e);
+   if(l.Kind=="direct")return "网卡已连接  ·  "+live.Routes;
+   if(!speak)return "已核对本机监听进程";
+   LocalProxy.Check(l,live.Pid);
+   return l.Kind=="http"?"HTTP CONNECT 回环验证通过":"SOCKS5 免认证握手通过";
   }
  }
 }

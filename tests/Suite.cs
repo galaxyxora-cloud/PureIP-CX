@@ -6,7 +6,7 @@ using System.Collections.Generic;
 using System.Text.RegularExpressions;
 using PureIP;
 using Map=System.Collections.Generic.Dictionary<string,object>;
-class Suite {
+partial class Suite {
  static int count;
  static void Check(bool ok,string label){if(!ok)throw new Exception("Test failed: "+label);count++;}
  static void Reject(Action action,string label){bool rejected=false;try{action();}catch(InvalidOperationException){rejected=true;}Check(rejected,label);}
@@ -106,6 +106,7 @@ class Suite {
   root.Start=100;mid.Parent=12;mid.Start=kid.Start;
   Check(!ProcessTree.UnderRoot(kid,processes,it=>it==root),"cycle protection");
   TerminalRules(e,pin,script);
+  VpnTests();
   Console.WriteLine("PASS "+count+" unit assertions");
  }
  static void TerminalRules(Engine e,Exit pin,string script){
@@ -143,7 +144,7 @@ class Suite {
   string original;
   var legacy=Util.Read<Plan>(@"{""Version"":2,""Programs"":[{""Path"":""D:\\demo\\old.exe""}]}");
   var old=ScriptFile.Unwrap(ScriptFile.Wrap(script,new Package{Plan=legacy,Layer=Compiler.Build(legacy,e,false)}),out original);
-  Check(old.Plan.Version==3&&old.Plan.Programs.Single().Sites.Count==0&&old.Plan.Programs.Single().TerminalPort==0,"v2 compatible");
+  Check(old.Plan.Version==Plan.CurrentVersion&&old.Plan.Programs.Single().Sites.Count==0&&old.Plan.Programs.Single().TerminalPort==0,"v2 compatible");
   foreach(string header in new[]{"","listeners: []\n","listeners:\n","listeners:  \n  # reserved\n\n",
    "listeners:\n  - name: user\n    type: http\n    port: 13333\n","listeners:\n  # keep\n  - name: user\n    type: http\n    port: 13333\n"}){
    var yaml=("mode: rule\n"+header+"rules:\n- MATCH,DIRECT\n").Replace("\n","\r\n");
@@ -281,6 +282,6 @@ class Suite {
  }
  static int Main(string[] args){
   Console.OutputEncoding=Encoding.UTF8;
-  try{if(args.Length>0)Integration(args);else Unit();return 0;}catch(Exception e){Console.WriteLine(e.ToString());return 1;}
+  try{if(args.Length>0&&args[0]=="vpn")VpnIntegration(args);else if(args.Length>0)Integration(args);else Unit();return 0;}catch(Exception e){Console.WriteLine(e.ToString());return 1;}
  }
 }

@@ -27,6 +27,15 @@ namespace PureIP {
     foreach(var node in Nodes<T>(VisualTreeHelper.GetChild(root,i)))yield return node;
    }
   }
+  static void VpnExamples(MainWindow w){
+   var http=new VpnSource{Title="Local Client",Owner="LocalClient.exe",Port=10809,Pid=4180,Hint="http",Source="系统代理",Suggested=true,Binding=Util.Hash("demo-local")};
+   var socks=new VpnSource{Title="Proxy Core",Owner="ProxyCore.exe",Port=20808,Pid=4520,Hint="socks5",Source="环境变量",Suggested=true,Binding=Util.Hash("demo-socks")};
+   var extra=new VpnSource{Title="Office Client",Owner="OfficeClient.exe",Port=35080,Pid=1988,Source="本机进程",Binding=Util.Hash("office")};
+   var nic=new VpnSource{Title="工作隧道",Adapter="工作隧道",Owner="WireGuard Tunnel",Source="WireGuard",Routes="有 IPv4 默认路由",Suggested=true,Binding=Util.Hash("demo-nic")};
+   var vpn=new VpnSource{Title="公司内网",Adapter="公司内网",Owner="WAN Miniport (IKEv2)",Source="Windows VPN / PPP",Routes="未见 IPv4 全网路由",Suggested=true,Binding=Util.Hash("corp")};
+   w.vpns=new VpnDiscovery{Items=new List<VpnSource>{http,socks,extra,nic,vpn}};
+   var saved=http.Create("http");saved.Name="工作代理";saved.Id="localdemo";w.favorites=new VpnBook();w.favorites.Saved.Add(saved);
+  }
   static void Interactions(MainWindow w){
    Util.Require(w.skin.Id==2,"default blue");
    w.Draw();
@@ -142,10 +151,54 @@ namespace PureIP {
    click("Google Chrome 直连");Util.Require(Nodes<TextBlock>((FrameworkElement)w.Content).Any(t=>t.Text=="本地网卡直出"),"direct label");
    Util.Require(!Nodes<Button>((FrameworkElement)w.Content).Any(b=>System.Windows.Automation.AutomationProperties.GetName(b)=="Google Chrome 出站线路"),"direct cannot select a node");
    click("撤销更改");Util.Require(w.query==""&&w.plan.Scope=="keep","revert");
+   Util.Require(!w.Dirty()&&Util.J(w.plan)==w.initialPlan,"cancel restores original plan content");
    Util.Require(!Nodes<Button>((FrameworkElement)w.Content).Any(b=>System.Windows.Automation.AutomationProperties.GetName(b)=="应用规则"),"action hidden when clean");
    click("Google Chrome 智能");click("Google Chrome 全局");
    Util.Require(w.plan.Programs[0].Name=="Google Chrome","floated to top");
    Console.WriteLine("PASS WPF button interactions, choose route, mode, scope, domain DNS, pages, app filter, search");
+   VpnExamples(w);click("本机 VPN");click("按进程查找");
+   Nodes<TextBox>((FrameworkElement)w.Content).First(t=>t.IsEnabled).Text="35080";layout();
+   click("OfficeClient.exe   ·   35080");click("SOCKS5");click("开始验证");click("加入应用分流");
+   Util.Require(w.plan.Locals.Single().Kind=="socks5"&&w.plan.Locals[0].Port==35080&&w.page==0,"import unknown client");
+   click("Google Chrome 出站线路");click("本地 VPN");click("Office Client · 35080");
+   Util.Require(w.plan.Programs.Single(a=>a.Preset=="chrome").Target==w.plan.Locals[0].Key(),"assign imported proxy to app");
+   click("撤销更改");Util.Require(!w.Dirty()&&w.plan.Locals.Count==0,"undo imported route");
+   click("本机 VPN");click("独立模式");click("切换模式");
+   Util.Require(w.offline&&w.standalone&&w.page==MainWindow.VpnPage,"switch to local mode");
+   click("工作代理 使用");click("终端代理");click("CMD");
+   Util.Require(Nodes<TextBlock>((FrameworkElement)w.Content).Any(t=>t.Text.Contains("--vpn localdemo")),"favorite terminal disconnected");
+   click("取消");click("启动应用");click("返回");click("完成");
+   click("工作隧道 查看");click("使用网卡");
+   Util.Require(!Nodes<Button>((FrameworkElement)w.Content).Any(b=>b.IsEnabled&&Nodes<TextBlock>(b).Any(t=>t.Text=="终端代理")),"no false adapter proxy");
+   click("IP 纯净度");
+   Util.Require(Nodes<TextBlock>((FrameworkElement)w.Content).Any(t=>t.Text.Contains("Windows 系统 DNS")),"DNS disclosure");
+   click("取消");click("完成");
+   click("分流说明");click("取消");
+   var custom=w.vpns.Items.Single(x=>x.Port==35080);
+   w.vpns.Items.Clear();w.vpns.Items.Add(custom);
+   w.favorites.Saved.Clear();w.favorites.Saved.Add(custom.Create("socks5"));
+   w.Draw();layout();
+   var cards=Nodes<TextBlock>((FrameworkElement)w.Content).Select(t=>t.Text).ToList();
+   Util.Require(cards.Any(t=>t.Contains("本机代理 1"))&&!cards.Any(t=>t.Contains("暂未识别")),"saved unknown provider counted as available");
+   Util.Require(!w.Dirty(),"standalone UI did not alter the subscription");
+   Console.WriteLine("PASS WPF local discovery, custom port selection, application import and undo, offline actions and adapter boundaries");
+   var originalDirectory=Profile.DirectoryPath;
+   try{
+    Profile.DirectoryPath=Path.Combine(Util.Root,"missing-profile");
+    foreach(bool forced in new[]{false,true}){
+     var target=new MainWindow(true,forced);
+     target.Draw();target.LoadAll(false,false);
+     var sw=Stopwatch.StartNew();
+     while(target.busy&&sw.ElapsedMilliseconds<12000){
+      Dispatcher.CurrentDispatcher.Invoke(DispatcherPriority.Background,new Action(()=>{}));
+      System.Threading.Thread.Sleep(10);
+     }
+     Util.Require(target.loaded&&!target.busy&&target.session==null&&target.offline&&target.page==MainWindow.VpnPage,"local fallback startup");
+     Util.Require((target.problem=="")==forced&&!Directory.Exists(Profile.DirectoryPath)&&!target.Dirty(),"standalone skips unavailable profile and keeps data");
+     target.Close();
+    }
+   }finally{Profile.DirectoryPath=originalDirectory;}
+   Console.WriteLine("PASS automatic fallback and explicit standalone initialization without a profile");
   }
   [STAThread]static int Main(string[] args){
    try{
@@ -201,6 +254,16 @@ namespace PureIP {
      w.Draw();w.TerminalOptions(cursor);Shot(w,"small-terminal",840,505);
      w.Draw();w.ShowReading("default",sample);Shot(w,"small-quality",840,505);
      w.Width=1050;w.Height=704;w.Draw();Shot(w,"scale",1050,704,1.5);
+     VpnExamples(w);w.page=MainWindow.VpnPage;w.Width=1120;w.Height=785;w.Draw();Shot(w,"vpn",1120,785);
+     w.VpnDetails(w.favorites.Saved.Single());Shot(w,"vpn-actions",1120,785);
+     w.offline=true;
+     for(int i=0;i<4;i++){w.skin=new Skin(i);w.Draw();Shot(w,"standalone"+i,1120,785);}
+     w.skin=new Skin(2);w.Draw();
+     w.LocalTerminal(w.favorites.Saved.Single());Shot(w,"standalone-terminal",1120,785);
+     w.Width=840;w.Height=505;w.Draw();Shot(w,"small-vpn",840,505);
+     w.VpnDetails(w.favorites.Saved.Single());Shot(w,"small-vpn-actions",840,505);
+     w.LocalCheck(w.vpns.Items.First(x=>x.IsAdapter).Create("direct"));Shot(w,"small-vpn-check",840,505);
+     w.vpns=new VpnDiscovery();w.favorites=new VpnBook();w.Draw();Shot(w,"empty-vpn",840,505);
      return 0;
     }
     for(int i=0;i<4;i++){w.skin=new Skin(i);w.Draw();Shot(w,"theme"+i);}

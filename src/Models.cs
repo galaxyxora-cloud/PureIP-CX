@@ -136,15 +136,16 @@ namespace PureIP {
   }
  }
  public class LocalRoute {
-  public string Id=Util.Id(),Name="",Kind="socks5",Adapter="";
+  public string Id=Util.Id(),Name="",Kind="socks5",Adapter="",Binding="";
+  public bool IPv6;
   public int Port=10808;
   public string Key(){return "local:"+Id;}
   public string Alias(){return "PureIP-VPN-"+Id;}
-  public string Address(){return Kind=="direct"?Adapter:"127.0.0.1:"+Port;}
+  public string Address(){return Kind=="direct"?Adapter:(IPv6?"[::1]:":"127.0.0.1:")+Port;}
   public Map Definition(){
    var m=new Map{{"name",Alias()},{"type",Kind}};
    if(Kind=="direct"){m["interface-name"]=Adapter;m["udp"]=true;}
-   else{m["server"]="127.0.0.1";m["port"]=Port;if(Kind=="socks5")m["udp"]=false;}
+   else{m["server"]=IPv6?"::1":"127.0.0.1";m["port"]=Port;if(Kind=="socks5")m["udp"]=false;}
    return m;
   }
  }
@@ -154,7 +155,7 @@ namespace PureIP {
   public string DnsKey(){return (Suffix?"+.":"")+Host;}
  }
  public class Plan {
-  public const int CurrentVersion=3;
+  public const int CurrentVersion=4;
   public int Version=CurrentVersion;
   public string Scope="keep",Default="follow";
   public List<ProgramRule> Programs=new List<ProgramRule>();

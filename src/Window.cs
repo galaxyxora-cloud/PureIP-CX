@@ -20,7 +20,7 @@ namespace PureIP {
   [DllImport("user32.dll")]static extern bool SetForegroundWindow(IntPtr h);
   [DllImport("user32.dll")]static extern bool ShowWindowAsync(IntPtr h,int cmd);
   [STAThread]static void Main(string[] args){
-   if(args.Length>0&&(args[0]=="--terminal"||args[0]=="--run")){Environment.ExitCode=Terminal.Execute(args);return;}
+   if(args.Length>0&&(args[0]=="--terminal"||args[0]=="--run"||args[0]=="--list-vpns")){Environment.ExitCode=Terminal.Execute(args);return;}
    AppContext.SetSwitch("Switch.System.Windows.DoNotScaleForDpiChanges",false);
 #if SOFTWARE
    RenderOptions.ProcessRenderMode=System.Windows.Interop.RenderMode.SoftwareOnly;
@@ -37,7 +37,7 @@ namespace PureIP {
     try{
      var app=new Application();
      app.DispatcherUnhandledException+=(o,e)=>{e.Handled=true;MessageBox.Show(Util.Message(e.Exception),"纯净ip配置器",MessageBoxButton.OK,MessageBoxImage.Warning);};
-     app.Run(new MainWindow());
+     app.Run(new MainWindow(false,args.Contains("--standalone")));
     }catch(Exception e){MessageBox.Show(Util.Message(e),"纯净ip配置器",MessageBoxButton.OK,MessageBoxImage.Warning);}
    }
   }
@@ -50,7 +50,7 @@ namespace PureIP {
   internal Skin skin;
   internal string problem="",baseline="",filter="全部",query="";
   internal int page=0;
-  internal bool busy,loaded,offline,applying;
+  internal bool busy,loaded,offline,applying,standalone;
   bool closing;
   readonly bool testMode;
   internal string previewDesktop="";
@@ -80,21 +80,23 @@ namespace PureIP {
      Util.Require(Util.Hash(y)==current.ConfigHash,"订阅配置有更新，请刷新。");
      e=new Control(y).Inspect(oldPage==3,prior);e.Rules.Clear();
     }
-    return new{paths,e,front=Catalog.WindowApps()};
+    var vpn=oldPage==VpnPage?ReadVpns(e??prior,paths,current):null;
+    return new{paths,e,vpn,front=Catalog.WindowApps()};
    },v=>{
     refreshing=false;if(busy||dialog!=null||session!=current)return;
     bool changed=!running.SetEquals(v.paths)||!foreground.SetEquals(v.front)||v.e!=null&&
      (engine.Chain(engine.Main)!=v.e.Chain(v.e.Main)||engine.Tun!=v.e.Tun||engine.Mode!=v.e.Mode||
       engine.Resolve(plan.Default)!=v.e.Resolve(plan.Default)||plan.Programs.Any(a=>engine.Resolve(a.Target)!=v.e.Resolve(a.Target)));
     running=v.paths;foreground=v.front;if(v.e!=null){engine=v.e;current.Engine=engine;}
-    if(oldPage==page&&page==0&&changed&&query==""&&!(Keyboard.FocusedElement is TextBox))Draw();
+    if(page==VpnPage&&v.vpn!=null&&!vpnRefreshing){AcceptSnapshot(v.vpn);Draw();}
+    else if(oldPage==page&&page==0&&changed&&query==""&&!(Keyboard.FocusedElement is TextBox))Draw();
     else if(page==0&&changed)FilterRows();
     else if((page==3&&oldPage==3)||(page==1&&changed))Draw();
    },err=>{refreshing=false;if(!busy&&dialog==null)Flash(Util.Message(err),true);});
   }
   Grid root,layout,main,body,foot,header,dialog;
-  internal static string[] Titles={"应用分流","节点与链路","域名与 DNS","连接检查","YAML 预览","历史备份"};
-  internal static string[] Signs={"apps","route","globe","pulse","code","clock"};
+  internal static string[] Titles={"应用分流","节点与链路","域名与 DNS","连接检查","YAML 预览","历史备份","本机 VPN"};
+  internal static string[] Signs={"apps","route","globe","pulse","code","clock","laptop"};
   static string ThemeFile{get{return Path.Combine(Util.Root,"theme.txt");}}
   internal static int ReadTheme(){
    try{
@@ -103,7 +105,8 @@ namespace PureIP {
    }catch{}
    return 2;
   }
-  internal MainWindow(bool test=false){
+  internal MainWindow(bool test=false,bool localOnly=false){
+   standalone=localOnly;offline=localOnly;if(standalone)page=VpnPage;
    testMode=test;Title="纯净ip配置器";
    WindowStyle=WindowStyle.None;ResizeMode=ResizeMode.CanResize;
    WindowChrome.SetWindowChrome(this,new WindowChrome{CaptionHeight=0,CornerRadius=new CornerRadius(16),ResizeBorderThickness=new Thickness(6),GlassFrameThickness=new Thickness(0),UseAeroCaptionButtons=false});
@@ -121,7 +124,7 @@ namespace PureIP {
    PreviewKeyDown+=(o,e)=>{
     if(e.Key==Key.Escape&&dialog!=null&&!applying){Back();e.Handled=true;}
     if(dialog==null&&!busy&&e.Key==Key.F5){Renew();e.Handled=true;}
-    if(dialog==null&&!busy&&Keyboard.Modifiers==ModifierKeys.Control&&e.Key==Key.S){ConfirmApply();e.Handled=true;}
+    if(!offline&&dialog==null&&!busy&&Keyboard.Modifiers==ModifierKeys.Control&&e.Key==Key.S){ConfirmApply();e.Handled=true;}
    };
    Closing+=(o,e)=>{
     if(applying||testing){e.Cancel=true;if(testing)Notify("正在核实出口，检测结束并释放临时内核后即可关闭。");return;}
@@ -177,6 +180,13 @@ namespace PureIP {
   internal string initialPlan="";
   bool Edited(){return Dirty()&&Util.J(plan)!=initialPlan;}
   internal bool Dirty(){return baseline!=""&&Util.J(plan)!=baseline;}
+  void UndoPlan(){
+   // Return to the persisted plan, including an empty first-run profile.
+   // Recreate the comparison snapshot after deserialization, never from the draft.
+   plan=Util.Read<Plan>(baseline);initialPreset=false;
+   initialPlan=baseline=Util.J(plan);
+   query="";filter="全部";Draw();
+  }
   internal void Changed(){DropPresets();Draw();}
   Border notice;
   void Flash(string text,bool warning=false){
@@ -204,25 +214,30 @@ namespace PureIP {
   }
   internal void LoadAll(bool preserve,bool applied){
    busy=true;CloseDialog();layout.IsEnabled=false;Footer();var old=session;
+   bool localOnly=standalone;
    BackgroundJob(()=>{
     Session cur=null;string error="";
-    try{cur=Session.Open(page==3);}catch(Exception e){error=Util.Message(e);}
+    if(!localOnly)try{cur=Session.Open(page==3);}catch(Exception e){error=Util.Message(e);}
     if(cur!=null)cur.Engine.Rules.Clear();
     var paths=Catalog.RunningPaths();
     var items=inventory.Count==0?Catalog.Scan(paths):inventory;
-    return new{cur,error,items,initial=Plan.Initial(),paths,front=Catalog.WindowApps()};
+    var vpn=ReadVpns(cur==null?new Engine():cur.Engine,paths,cur);
+    return new{cur,error,items,initial=cur==null?new Plan():Plan.Initial(),paths,vpn,front=Catalog.WindowApps()};
    },result=>{
     busy=false;layout.IsEnabled=true;loaded=true;running=result.paths;foreground=result.front;lastActive=DateTime.UtcNow;session=result.cur;inventory=result.items;offline=session==null;problem=result.error;
     engine=offline?new Engine():session.Engine;
+    AcceptSnapshot(result.vpn);
+    if(offline)page=VpnPage;
+    else if(old==null&&page==VpnPage)page=0;
     if(!preserve||old==null||session==null||old.Profile.Uid!=session.Profile.Uid){
      var installed=session==null?null:session.Existing;
      bool restored=applied||session!=null&&session.History().Length>0;
      plan=installed!=null?Util.Clone(installed.Plan):restored?new Plan():result.initial;
      baseline=Util.J(installed==null?new Plan():installed.Plan);
-     initialPlan=Util.J(plan);initialPreset=installed==null&&!restored;
+     initialPlan=Util.J(plan);initialPreset=!offline&&installed==null&&!restored;
     }
     Draw();if(applied&&!offline)Flash("已保存并核验规则，新连接生效。");
-   },ex=>{busy=false;offline=true;problem=Util.Message(ex);Draw();});
+   },ex=>{busy=false;loaded=true;offline=true;session=null;engine=new Engine();page=VpnPage;problem=Util.Message(ex);Draw();});
   }
   internal void Draw(){
    if(Icon!=Art.Logo(skin.Id))Icon=Art.Logo(skin.Id);
@@ -248,7 +263,8 @@ namespace PureIP {
    if(session!=null&&page==0){
     var t=Put(h,MarginOf(Txt(session.Profile.Title,12.5,skin.Sub),15,5,16),1);t.ToolTip="当前订阅  ·  每份订阅独立保存";
    }
-   if(!loaded){Put(body,Txt("正在读取本机应用与 Clash 规则…",15,skin.Sub));}
+   if(!loaded){Put(body,Txt(standalone?"正在识别本机出口与应用…":"正在识别本机 VPN、应用与分流配置…",15,skin.Sub));}
+   else if(page==VpnPage)LocalNetworkPage();
    else if(page==0)Applications();
    else if(page==1)Routes();
    else if(page==2)Domains();
@@ -266,26 +282,27 @@ namespace PureIP {
    var watermark=new Image{Source=Brand.Draw(false),Width=160,Height=113,Opacity=skin.Dark?0.16:0.030,IsHitTestVisible=false,VerticalAlignment=VerticalAlignment.Bottom};
    Put(g,watermark,0,1);g.SizeChanged+=(o,e)=>watermark.Visibility=g.ActualHeight>670?Visibility.Visible:Visibility.Hidden;
    var menus=Stack(false);menus.VerticalAlignment=VerticalAlignment.Top;menus.Margin=Space(13,5,13);
-   for(int i=0;i<Titles.Length;i++){
+   foreach(int i in offline?new[]{VpnPage}:new[]{0,1,VpnPage,2,3,4,5}){
     int index=i;bool sel=page==i;var color=sel?skin.Accent:skin.Ink;
     if(i==4)menus.Children.Add(MarginOf(Box(null,skin.Edge,0),11,11,11,16));
     if(i==4)((Border)menus.Children[menus.Children.Count-1]).Height=1;
     var line=Cols(23,-1);Put(line,Art.Glyph(Signs[i],sel?color:skin.Sub,18));Put(line,MarginOf(Txt(Titles[i],14,color,sel),11),1);
-    var b=ButtonOf(line,()=>{page=index;Draw();if(index==3&&session!=null&&!testMode)RefreshConnections();},sel?skin.Nav:null,40);
+    var b=ButtonOf(line,()=>{page=index;Draw();if(index==3&&session!=null&&!testMode)RefreshConnections();},sel?skin.Nav:null,Height<600?34:40);
     b.Padding=Space(12,0,12,0);b.HorizontalContentAlignment=HorizontalAlignment.Stretch;
-    AutomationProperties.SetName(b,Titles[i]);menus.Children.Add(MarginOf(b,0,0,0,5));
+    AutomationProperties.SetName(b,Titles[i]);menus.Children.Add(MarginOf(b,0,0,0,Height<600?2:5));
    }
+   if(offline)StandaloneMenu(menus);
    Put(g,Scroll(menus),0,1);
    var settings=Cols(22,-1,20);Put(settings,Art.Glyph("settings",skin.Sub,18));Put(settings,MarginOf(Txt("设置与外观",13.5,skin.Ink),10),1);Put(settings,Art.Glyph("next",skin.Sub,15),2);
    var open=ButtonOf(settings,Settings,null,37,0,"设置与外观");open.HorizontalContentAlignment=HorizontalAlignment.Stretch;
    Put(g,MarginOf(open,14,5,14,6),0,2);
    bool ok=!offline&&loaded;
    var bottom=Rows(34,31);var line2=Put(bottom,Cols(15,-1,27));
-   Put(line2,Dot(ok?Skin.B("19B57D"):skin.Warm,8));
-   Put(line2,Txt("Clash Verge",13.4,skin.Ink,true),1);
-   Put(line2,IconButton("refresh","刷新订阅和状态 (F5)",Renew,26),2);
+   Put(line2,Dot(offline?skin.Accent:ok?Skin.B("19B57D"):skin.Warm,8));
+   Put(line2,Txt(offline?"独立模式":"Clash Verge",13.4,skin.Ink,true),1);
+   Put(line2,IconButton("refresh","刷新连接和状态 (F5)",Renew,26),2);
    var detail=Put(bottom,Cols(-1,0),0,1);
-   var p=Put(detail,Txt(ok?"TUN "+(engine.Tun?"开启":"关闭"):(busy?"读取中":"未连接"),12,ok&&engine.Tun?skin.Sub:skin.Warm));
+   var p=Put(detail,Txt(ok?"TUN "+(engine.Tun?"开启":"关闭"):busy?"读取中":offline?"本机出口":"未连接",12,offline||ok&&engine.Tun?skin.Sub:skin.Warm));
    p.ToolTip=ok?engine.Version+"  ·  "+engine.Mode+"  ·  端口 "+engine.Port:problem;
    Exit current;
    if(ok&&engine.Exits.TryGetValue(engine.Leaf(engine.Main),out current)&&Engine.Usable(current.Name)){
@@ -293,7 +310,11 @@ namespace PureIP {
     var value=current.Delay>0?current.Delay+" ms":"测速";
     ping=ButtonOf(Stack(true,Art.Glyph("signal",skin.Sub,14),MarginOf(Txt(value,12,skin.Sub),4)),()=>Ping(current,ping),null,26,0,"Clash 主策略节点最近延迟，点击通过该节点请求 Google 204 测试页");
     ping.Padding=Space(3,0,3,0);Put(detail,ping,1);
-   }else Put(detail,Txt(ok?engine.Mode:"—",12,skin.Sub),1);
+   }else if(offline){
+    var connect=ButtonOf(Txt("接入 Clash",12,skin.Accent,true),ShowControllerHelp,null,25,68,"接入 Clash Verge");
+    connect.Padding=Space();Put(detail,connect,1);
+   }
+   else Put(detail,Txt(ok?engine.Mode:"—",12,skin.Sub),1);
    var card=Box(bottom,skin.Card,13,skin.Edge);card.Padding=Space(12,7,10,6);
    Put(g,MarginOf(card,13,0,13,20),0,3);return g;
   }
@@ -328,7 +349,8 @@ namespace PureIP {
     Util.Require(!testMode||desktop!="","预览模式不会更改桌面。");ThemeLink.Create(desktop,skin.Id,true);Settings();
    },current?"refresh":"laptop",false,32),1);
    view.Children.Add(MarginOf(shortcut,0,10));view.Children.Add(Label("未配置应用的默认行为"));
-   view.Children.Add(Choice(ScopeText(),plan.Scope=="keep"?"沿用 Clash 原有规则":"此设置会改变未单独配置的应用",Scope,false,"filter"));
+   if(offline)view.Children.Add(Para("独立模式只影响从这里启动的兼容程序和终端，其他应用保留原网络设置。",13));
+   else view.Children.Add(Choice(ScopeText(),plan.Scope=="keep"?"沿用 Clash 原有规则":"此设置会改变未单独配置的应用",Scope,false,"filter"));
    view.Children.Add(Label("本机数据目录"));
    view.Children.Add(Para(Util.Root,13,skin.Ink));
    view.Children.Add(MarginOf(Para("主动测速会访问 Google。仅查 IP 使用 Cloudflare，纯净度检测使用 ipnet.coffee。不会自动发起检测。",12),0,8));
@@ -336,7 +358,7 @@ namespace PureIP {
   }
   void Footer(){
    if(foot==null)return;foot.Children.Clear();foot.Margin=new Thickness(0);
-   if(!busy&&!Edited()&&!offline)return;
+   if(!busy&&(!Edited()||offline))return;
    foot.Margin=Space(0,11,0,0);
    var g=Cols(-1,0,0,0);g.Height=54;
    var message=busy?(applying?"正在核验并热加载…":"正在读取本机配置…"):offline?problem:"方案有未保存的更改";
@@ -344,7 +366,7 @@ namespace PureIP {
    Put(info,Art.Glyph("info",offline?skin.Warm:skin.Accent,16));
    var t=Put(info,MarginOf(Txt(message,13,skin.Ink,true),6,0,8),1);t.ToolTip=message;
    if(!busy&&!offline){
-    var cancel=ButtonOf(Txt("撤销更改",13,skin.Sub,true),()=>{plan=Util.Read<Plan>(initialPlan);query="";filter="全部";Changed();},null,32);
+    var cancel=ButtonOf(Txt("撤销更改",13,skin.Sub,true),UndoPlan,null,32);
     Put(g,MarginOf(cancel,0,0,8),1);
     if(page!=4)Put(g,MarginOf(Btn("预览规则",()=>{page=4;Draw();},null,false,33),0,0,8),2);
    }

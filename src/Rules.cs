@@ -121,9 +121,9 @@ namespace PureIP {
     if(p.Uses(v.Key())){
      if(strict)Catalog.Test(v,e,false);
      if(v.Kind!="direct"){
-      var owner=Catalog.ListenerOwner(v.Port);
+      var owner=Catalog.ListenerOwner(v.Port,v.IPv6);
       if(owner!=""){
-       Util.Require(!Catalog.Blocked(owner),"不能使用 Clash 自身或系统服务的端口。");
+       Util.Require(Catalog.AllowedProvider(owner,e,Catalog.ListenerPid(v.Port,false,v.IPv6)),"不能使用当前内核或系统服务的端口。");
        Util.Require(!p.Programs.Any(a=>a.Mode!="direct"&&a.Contains(owner)),"本地代理 "+Path.GetFileName(owner)+" 也被选中了，请先移除该程序的代理规则以避免回环。");
       }
       bool broad=p.Scope=="all"||p.Domains.Any(d=>d.Target==v.Key()||d.Target=="default"&&p.Default==v.Key());

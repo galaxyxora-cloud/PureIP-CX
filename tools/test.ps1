@@ -1,4 +1,4 @@
-﻿param([string]$Core='',[switch]$Integration,[switch]$LiveRead,[switch]$ExitIP,[switch]$Quality)
+﻿param([string]$Core='',[switch]$Integration,[switch]$LiveRead,[switch]$ExitIP,[switch]$Quality,[switch]$Standalone)
 $ErrorActionPreference='Stop'
 Set-Location -LiteralPath (Split-Path -Parent $PSScriptRoot)
 & .\tools\compile.ps1 tests
@@ -22,6 +22,14 @@ if($LiveRead){
  & .\tools\compile.ps1 probe
  & .\build\probe.exe
  if($LASTEXITCODE){throw 'Read-only check failed'}
+}
+if($Standalone -or $Integration){
+ & node.exe tests\vpn.cjs
+ if($LASTEXITCODE){throw 'Standalone VPN integration test failed'}
+ if(!$Integration){
+  & .\build\trace.exe standalone
+  if($LASTEXITCODE){throw 'Standalone TLS integration test failed'}
+ }
 }
 if($Integration){
  if(!$Core){

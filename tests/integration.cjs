@@ -15,7 +15,15 @@ const wait=ms=>new Promise(r=>setTimeout(r,ms));
 function listen(s){listeners.push(s);return new Promise(r=>s.listen(0,'127.0.0.1',()=>r(s.address().port)))}
 function proxy(tag){
  return listen(net.createServer(s=>{s.on('error',()=>{});let ready=false;s.on('data',d=>{
-  if(!ready){if(d.toString().startsWith("OPTIONS "))return s.end("HTTP/1.1 405 Method not allowed\r\nContent-Length: 0\r\n\r\n");if(!d.toString().startsWith('CONNECT '))return s.destroy();ready=true;s.write('HTTP/1.1 200 Connection established\r\n\r\n');}
+  if(!ready){
+   const loop=d.toString().match(/^CONNECT 127\.0\.0\.1:(\d+) HTTP\/1\.1/);
+   if(loop&&tag==='loopback'){
+    s.removeAllListeners('data');
+    const back=net.createConnection({host:'127.0.0.1',port:+loop[1]},()=>{s.write('HTTP/1.1 200 Connection established\r\n\r\n');s.pipe(back).pipe(s)});
+    back.on('error',()=>s.destroy());s.on('close',()=>back.destroy());return;
+   }
+   if(!d.toString().startsWith('CONNECT '))return s.destroy();ready=true;s.write('HTTP/1.1 200 Connection established\r\n\r\n');
+  }
   else{receipts.push(tag);if(d.toString().startsWith("keep"))s.write("ready\r\n");else if(d.toString().startsWith("GET "))s.end("HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: "+tag.length+"\r\n\r\n"+tag);else s.end(tag+'\r\n')}
  })}))
 }

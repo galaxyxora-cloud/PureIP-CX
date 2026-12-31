@@ -112,6 +112,46 @@ namespace PureIP {
    return quality?Quality.Parse(body):Reading.Parse(body);
   }
   static string Host(bool quality){return quality?"ipnet.coffee":"www.cloudflare.com";}
+  internal static void BindInterface(TcpClient tcp,VpnSource nic){
+   Util.Require(nic.Index>0&&nic.Address!=null&&nic.Address.AddressFamily==tcp.Client.AddressFamily,"无法确认网卡的地址与接口。");
+   // Windows expects the IPv4 index in network byte order and IPv6 in host byte order.
+   bool ipv6=nic.Address.AddressFamily==AddressFamily.InterNetworkV6;
+   tcp.Client.SetSocketOption(ipv6?SocketOptionLevel.IPv6:SocketOptionLevel.IP,(SocketOptionName)31,ipv6?nic.Index:IPAddress.HostToNetworkOrder(nic.Index));
+   tcp.Client.Bind(new IPEndPoint(nic.Address,0));
+  }
+  static IPAddress ResolveHost(string host,AddressFamily family){
+   var pending=Dns.BeginGetHostAddresses(host,null,null);
+   using(var wait=pending.AsyncWaitHandle){if(!wait.WaitOne(6000))throw new TimeoutException();}
+   foreach(var ip in Dns.EndGetHostAddresses(pending).Where(a=>a.AddressFamily==family)){
+    try{Reading.From(ip.ToString(),"");return ip;}catch(InvalidOperationException){}
+   }
+   throw new InvalidOperationException("系统 DNS 未返回与网卡匹配的公网地址。请检查 IPv4 / IPv6 和 Fake-IP 设置。");
+  }
+  // The standalone path never opens a Clash profile, starts a core, changes
+  // routing policy, or retries through a different network on failure.
+  internal static Reading VerifyLocal(Engine engine,LocalRoute local,bool quality){
+   var source=Catalog.VerifyLocal(local,engine);
+   string host=Host(quality);
+   if(!source.IsAdapter)LocalProxy.Check(local,source.Pid);
+   var ip=source.IsAdapter?ResolveHost(host,source.Address.AddressFamily):null;
+   using(var tcp=source.IsAdapter?new TcpClient(ip.AddressFamily):LocalProxy.Open(local.Port,source.Pid,10000,local.IPv6))
+   using(var abort=new Timer(_=>{try{tcp.Close();}catch{}},null,16500,Timeout.Infinite)){
+    tcp.ReceiveTimeout=10000;tcp.SendTimeout=5000;
+    if(source.IsAdapter){BindInterface(tcp,source);tcp.Connect(ip,443);}
+    using(var stream=tcp.GetStream()){
+     if(!source.IsAdapter)LocalProxy.Tunnel(stream,local.Kind,host,443);
+     using(var tls=new SslStream(stream,false)){
+      tls.AuthenticateAsClient(host,null,SslProtocols.Tls12,false);
+      var result=Fetch(tls,quality);
+      var after=Catalog.VerifyLocal(local,engine);
+      Util.Require(after.Binding==source.Binding&&after.Pid==source.Pid&&after.Index==source.Index&&
+       (!source.IsAdapter||source.Address.Equals(after.Address)&&source.Address.Equals(((IPEndPoint)tcp.Client.LocalEndPoint).Address)),
+       "检测期间本机出口变化，结果已丢弃。");
+      return result;
+     }
+    }
+   }
+  }
   static Reading Trace(int port,string auth,Control test,string expected,bool quality){
    string host=Host(quality);
    using(var tcp=new TcpClient(AddressFamily.InterNetwork)){

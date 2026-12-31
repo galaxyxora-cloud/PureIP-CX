@@ -32,6 +32,11 @@ class Probe {
    Util.Require(original==restored&&Util.J(decoded.Plan)==Util.J(p),"script restore failed");
    Console.WriteLine("reversible overlay OK; preview rules="+l.Rules.Count);
    sw.Restart();var apps=Catalog.Scan();Console.WriteLine("apps {0}, system {1}, scan {2}ms",apps.Count,apps.Count(a=>a.SystemApp),sw.ElapsedMilliseconds);
+   sw.Restart();
+   var local=VpnDiscovery.Read(e,Catalog.RunningPaths(),new int[0]);
+   Util.Require(!local.Items.Any(i=>i.IsAdapter?Util.Same(i.Adapter,e.Device):i.Pid==e.ServerPid||e.Ports.Contains(i.Port)),"Current controller cannot become its own route");
+   Util.Require(local.Warnings.Count==0,"Passive discovery warnings");
+   Console.WriteLine("PASS Windows discovery in {0}ms, suggested ports={1}, VPN adapters={2}, current core excluded",sw.ElapsedMilliseconds,local.Suggested.Count(x=>!x.IsAdapter),local.Items.Count(x=>x.IsAdapter));
    return 0;
   }catch(Exception e){Console.WriteLine(e.GetType()+" "+Util.Message(e)+" "+e.StackTrace);return 1;}
  }
